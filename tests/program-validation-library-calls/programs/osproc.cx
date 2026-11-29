@@ -1,8 +1,8 @@
 package main
 
-import "sys/os"
+import "sys/osproc"
 
 func main() {
-	runError, exitCode, output := os.Run("ls", 0, 1000, ".")
+	runError, exitCode, output := osproc.Run("ls", 0, 1000, ".")
 	printf("%d %d %s\n", runError, exitCode, output)
 }
