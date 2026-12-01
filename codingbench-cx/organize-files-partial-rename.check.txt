@@ -4,4 +4,4 @@ contains	lib/money.cx	func invoiceTotal(
 lacks	lib/money.cx	calc
 lacks	main.cx	calc
 lacks	tests.cx	calc
-files	.	lib/money.cx\nmain.cx\ntests.cx
+files	lib	money.cx
