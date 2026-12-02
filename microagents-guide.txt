@@ -433,7 +433,7 @@ run_cx compile errors
   It means the program is not valid CX, not that the tool failed. CX
   looks like Go but is not Go: use import "sys/string" and
   string.PrintLine, there is no fmt, strings or strconv, and some Go
-  syntax (const blocks, nested slice literals in calls) is rejected. The
+  syntax (const inside functions, nested slice literals in calls) is rejected. The
   usual failure of weak models is writing Go or C into a .cx file. The
   benchmark prompts end with a short CX reference for this reason, and
   the agent should read the error and fix the file.
