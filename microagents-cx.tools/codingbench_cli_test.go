@@ -322,6 +322,31 @@ func TestIntegrationJudgeChecks(t *testing.T) {
 	}
 }
 
+// TestIntegrationCodingbenchJudge judges a tree left outside codingbench with
+// -mode judge, which prints solved or fails with the reason.
+func TestIntegrationCodingbenchJudge(t *testing.T) {
+	c, tree := judgeDemo(t)
+	filesWrite(t, filepath.Join(c.root, "codingbench-cx"), map[string]string{
+		"demo.meta.txt": "tier\teasy\ncategory\tfix-bug\nnetwork\tno\n",
+	})
+	for _, tc := range []struct {
+		check, want string
+		solved      bool
+	}{
+		{"contains\tfix.cx\tnew", "solved", true},
+		{"contains\tfix.cx\told", "fix.cx does not contain 'old'", false},
+	} {
+		filesWrite(t, filepath.Join(c.root, "codingbench-cx"), map[string]string{"demo.check.txt": tc.check + "\n"})
+		out, err := codingbenchRun(t, "-mode", "judge", "-dir", c.root, "-tasks", "demo", "-tree", tree)
+		if (err == nil) != tc.solved || !strings.Contains(out, tc.want) {
+			t.Errorf("%q: %v %q, want solved %v and %q", tc.check, err, out, tc.solved, tc.want)
+		}
+	}
+	if out, err := codingbenchRun(t, "-mode", "judge", "-dir", c.root, "-tasks", "demo"); err == nil {
+		t.Errorf("judge without -tree passed: %q", out)
+	}
+}
+
 // TestIntegrationJudgeReports judges the report an agent ended with against
 // the files it changed, the calls it made and the other checks.
 func TestIntegrationJudgeReports(t *testing.T) {
