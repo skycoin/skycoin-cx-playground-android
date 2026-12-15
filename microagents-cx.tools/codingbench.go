@@ -132,7 +132,7 @@ type result struct {
 
 func codingbenchMain() {
 	var c config
-	mode := flag.String("mode", "replay", "record, replay, rejudge, report, compare, conditions or agents")
+	mode := flag.String("mode", "replay", "record, replay, rejudge, judge, report, compare, conditions or agents")
 	flag.StringVar(&c.run, "run", "", "name of the run, the prefix of its files in -runs")
 	flag.StringVar(&c.runs, "runs", "", "folder of the runs, default codingbench-cx.test in -dir")
 	flag.StringVar(&c.root, "dir", ".", "the repository root")
@@ -163,6 +163,9 @@ func codingbenchMain() {
 	labelList := flag.String("labels", "", "conditions: the condition of each -compare run, separated by |")
 	flag.StringVar(&c.conditionVary, "vary", "", "conditions: model when the runs differ in the model, which is then the condition")
 	keep := flag.String("keep", "", "rejudge: folder that receives the rebuilt files of every run, for an audit")
+	judgeTreeDir := flag.String("tree", "", "judge: folder of the files an agent left, its /spiffs")
+	judgeReport := flag.String("report", "", "judge: file with the last reply of the agent, for a report check")
+	judgeTape := flag.String("tape", "", "judge: tape of the run, which says whether it ran the code tools")
 	compareList := flag.String("compare", "", "compare: comma separated recorded model runs to put side by side")
 	taskList := flag.String("tasks", "", "comma separated tasks, default all")
 	agentList := flag.String("agents", strings.Join(agents, ","), "comma separated agents")
@@ -200,6 +203,8 @@ func codingbenchMain() {
 		err = compareConditions(&c, *labelList)
 	case "rejudge":
 		err = rejudge(&c, *keep)
+	case "judge":
+		err = judgeTree(&c, *judgeTreeDir, *judgeReport, *judgeTape)
 	default:
 		err = fmt.Errorf("unknown mode %q", *mode)
 	}
