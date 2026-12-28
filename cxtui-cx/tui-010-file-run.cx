@@ -1,10 +1,16 @@
 package main
 
 import "sys/os"
+import "sys/string"
 
-// tuiFileRun runs the CX program in the sandbox file path.
+// tuiFileRun runs the CX program in the sandbox file path. The agents name
+// files from the root, as in /spiffs/primes.cx, and the sandbox does not.
 func tuiFileRun(path str) { global TuiCodeRed
-	source, found := os.ReadAllText(path)
+	var file str = path
+	if string.ByteIndexOfFirstSubstring(path, "/") == 0 {
+		file = string.SubstringByByteRange(path, 1, string.ByteLength(path))
+	}
+	source, found := os.ReadAllText(file)
 	if !found {
 		tuiPrint(TuiCodeRed, joinStrings([]str{"cannot read ", path}))
 		return
