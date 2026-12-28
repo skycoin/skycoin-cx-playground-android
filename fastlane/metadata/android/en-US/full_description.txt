@@ -1,0 +1,26 @@
+CX Playground runs programs in CX, the programming language of the Skycoin project, on your phone. The CX compiler is part of the app, so a program needs no computer and no server to run.
+
+<b>Write and run a program</b>
+
+Open one of the agents, type /cx, enter a program and end it with a single dot. The app compiles it and shows what it prints. /programs lists examples, and /run starts one, or a file that the agent wrote.
+
+<b>Chat with a small agent</b>
+
+Femtoclaw, Mimiclaw and Zclaw are three small AI agents, themselves written in CX. They answer questions while you watch each step. Femtoclaw and Mimiclaw can also write a CX program to a file, which you then run with /run.
+
+The agents need a language model, and the app has none in it. It uses a server that you run yourself, set in settings. You can also choose Anthropic, OpenAI or OpenRouter there, with your own key. What you type, and the files the agent reads, go to the server you choose and nowhere else.
+
+<b>Also in the app</b>
+
+* Small CX programs that draw on the screen and answer to touch and keys
+* Benchmarks that compare two ways of running CX on your phone
+* The test programs of the project
+
+<b>Limits today</b>
+
+* /run and /cx take programs of one file with numbers, loops, conditions and printf. Many functions for text and lists do not work there yet
+* An agent starts with an empty folder each time you open it, so copy what you want to keep
+
+<b>Privacy</b>
+
+There is no account, no advertising and no tracking. The only permission is internet access. Programs from the network are off until you turn them on in settings. Benchmark results stay on the phone unless you tap upload, and the app shows what it sends, and where, before it asks you to confirm.

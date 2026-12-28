@@ -1,0 +1,7 @@
+First release prepared for F-Droid.
+
+* The agents can write files on the phone, and /run runs them
+* Your own server is the first choice for the model
+* Programs from the network are off until you turn them on
+* The app asks before it uploads benchmark results
+* The agents come first in the list

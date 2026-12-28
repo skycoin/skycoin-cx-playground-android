@@ -1,0 +1,70 @@
+# Draft of the F-Droid build recipe, to be submitted as
+# metadata/com.skycoin.cxplayground.yml in a merge request to
+# https://gitlab.com/fdroid/fdroiddata. It was written after the recipe of
+# skycoin/skywire (android/fdroid). fdroid lint and fdroid build have not
+# been run on it.
+#
+# Before it is submitted:
+#   - tag the release, and put the full hash of that commit in commit below.
+#   - for our own signature, publish the APK of make apk-unsigned signed with
+#     the release key and add Binaries and AllowedAPKSigningKeys. Without
+#     them F-Droid signs with its key. The debug-signed v0.0.x releases
+#     cannot be updated to either one.
+#   - settle the NonFreeNet mark. Self-hosted is the default model server,
+#     and Anthropic, OpenAI and OpenRouter can be chosen. If F-Droid asks:
+#       AntiFeatures:
+#         NonFreeNet:
+#           en-US: Can use model services of companies, chosen by the user.
+#
+# The listing is in fastlane/metadata/android/en-US, and the version in
+# version.properties. srclibs go is the one fdroiddata has.
+
+Categories:
+  - AI Chat
+  - Development
+License: BSD-1-Clause
+AuthorName: Skycoin
+WebSite: https://www.skycoin.com
+SourceCode: https://github.com/skycoin/skycoin-cx-playground-android
+IssueTracker: https://github.com/skycoin/skycoin-cx-playground-android/issues
+Changelog: https://github.com/skycoin/skycoin-cx-playground-android/releases
+
+AutoName: CX Playground
+
+RepoType: git
+Repo: https://github.com/skycoin/skycoin-cx-playground-android.git
+
+Builds:
+  - versionName: 0.3.0.3000
+    versionCode: 3000
+    commit: FULL_HASH_OF_THE_RELEASE_COMMIT
+    sudo:
+      - apt-get update
+      - apt-get install -y make zip unzip openjdk-21-jdk-headless
+      # Only bootstraps the Go that is built below.
+      - apt-get install -y -t trixie-backports golang-go
+    output: build/cx-playground-unsigned.apk
+    srclibs:
+      - go@go1.27.3
+    # The CX sources of apps/ and tests/, packed and signed by cmd/cxmanifest.
+    # make apk-unsigned builds them again and stops at any difference.
+    scanignore:
+      - cmd/cxplayground/bundle
+    build:
+      - git -C $$go$$ checkout -q -f "go$(sed -n 's/^go //p' go.mod)"
+      - pushd $$go$$/src
+      - ./make.bash
+      - popd
+      - export PATH="$$go$$/bin:$PATH" GOTOOLCHAIN=local
+      - go version
+      - sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
+      # gogio comes from the module proxy at the commit the Makefile pins.
+      # The app itself builds from vendor/.
+      - make apk-unsigned ANDROID_HOME=$$SDK$$ ANDROID_NDK_ROOT=$$NDK$$ BENCHMARK_UPLOAD_URL=https://bench.skywire.dev/runs
+    ndk: 30.0.16248370
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+$
+UpdateCheckData: version.properties|(?m)^versionCode=(\d+)$|version.properties|(?m)^versionName=(\S+)$
+CurrentVersion: 0.3.0.3000
+CurrentVersionCode: 3000
