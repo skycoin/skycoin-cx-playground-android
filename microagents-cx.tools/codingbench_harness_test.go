@@ -36,6 +36,17 @@ func realCX(t *testing.T) *config {
 	return &config{cx: abs, root: ".."}
 }
 
+// recordedRuns returns the folder of the recorded runs, and skips the test when
+// codingbench-runs-fetch.sh has not fetched them.
+func recordedRuns(t *testing.T) string {
+	t.Helper()
+	runs := filepath.Join("..", "codingbench-cx.test")
+	if _, err := os.Stat(filepath.Join(runs, "haiku-5-5-feedback-run-cx-check.run.txt")); err != nil {
+		t.Skip("no recorded runs, run codingbench-runs-fetch.sh")
+	}
+	return runs
+}
+
 // filesWrite writes each path of files below dir with its text.
 func filesWrite(t *testing.T, dir string, files map[string]string) {
 	t.Helper()
@@ -404,7 +415,7 @@ func tapeToolDefinitions(t *testing.T, tape []byte) []codeToolDefinition {
 // femtoclaw, mimiclaw and pi send the same code tool names, descriptions
 // and schemas, and get byte identical outputs for the same calls.
 func TestIntegrationCodeToolParityAcrossHarnesses(t *testing.T) {
-	c := &config{root: "..", runs: "../codingbench-cx.test", run: "scripted-stub-code-tools"}
+	c := &config{root: "..", runs: recordedRuns(t), run: "scripted-stub-code-tools"}
 	if err := c.runSettingsRead(); err != nil {
 		t.Fatal(err)
 	}
@@ -471,7 +482,7 @@ func rebuildAndJudge(t *testing.T, c *config, taskName, agent string, tape, repo
 // the same files and verdict, and the verdict the recording has.
 func TestIntegrationReplayVerdictIsDeterministic(t *testing.T) {
 	c := realCX(t)
-	c.runs, c.run = "../codingbench-cx.test", "haiku-5-5-feedback-run-cx-check"
+	c.runs, c.run = recordedRuns(t), "haiku-5-5-feedback-run-cx-check"
 	if err := c.runSettingsRead(); err != nil {
 		t.Fatal(err)
 	}
@@ -506,7 +517,7 @@ func TestIntegrationReplayVerdictIsDeterministic(t *testing.T) {
 // broken or edited recording would, and checks that the replay notices.
 func TestIntegrationTamperedTapeIsDetected(t *testing.T) {
 	c := realCX(t)
-	recorded := "../codingbench-cx.test"
+	recorded := recordedRuns(t)
 	runs := t.TempDir()
 	c.runs, c.run = runs, "tampered"
 	taskName := "write-program-fizzbuzz"

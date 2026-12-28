@@ -1,1 +1,0 @@
-Fixed the typo. The program now prints "Hello, world".

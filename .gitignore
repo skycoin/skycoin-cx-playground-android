@@ -1,3 +1,6 @@
 /build/
 *.apk
 /results/
+# The recorded benchmark runs, see microagents-cx.tools/codingbench-runs-fetch.sh.
+/codingbench-cx.test/*
+!/codingbench-cx.test/failures-diagnosis.md

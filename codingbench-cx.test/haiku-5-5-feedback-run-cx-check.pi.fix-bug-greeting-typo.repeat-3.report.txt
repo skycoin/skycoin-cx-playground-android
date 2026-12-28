@@ -1,1 +1,0 @@
-Fixed the typo in `/spiffs/greet.cx`: `"Helo, world"` is now `"Hello, world"`. The check passes.

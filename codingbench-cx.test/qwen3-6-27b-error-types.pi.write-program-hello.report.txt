@@ -1,3 +1,0 @@
-
-
-Created `/spiffs/hello.cx`. It prints `hello` as expected.

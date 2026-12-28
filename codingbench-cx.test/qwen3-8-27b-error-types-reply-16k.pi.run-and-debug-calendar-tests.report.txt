@@ -1,3 +1,0 @@
-
-
-All tests pass — the run prints `0 failed` and both checks pass.

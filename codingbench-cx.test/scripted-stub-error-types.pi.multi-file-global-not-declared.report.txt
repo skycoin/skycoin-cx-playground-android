@@ -1,2 +1,0 @@
-Stub 739b397280c2: the tools returned 1 result(s):
-Successfully wrote to /spiffs/receipt.cx

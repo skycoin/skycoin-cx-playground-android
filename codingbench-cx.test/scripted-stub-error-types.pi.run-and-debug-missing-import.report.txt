@@ -1,2 +1,0 @@
-Stub b6160b7054ec: the tools returned 1 result(s):
-Successfully wrote to /spiffs/report.cx

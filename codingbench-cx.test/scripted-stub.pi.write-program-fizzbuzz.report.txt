@@ -1,2 +1,0 @@
-Stub 9b96682a65b4: the tools returned 1 result(s):
-Successfully wrote to /spiffs/fizzbuzz.cx

@@ -409,20 +409,25 @@ holds the shared tools and `run-tests.cx`, the test runner in CX. See
 [microagents-cx.tools/README.md](microagents-cx.tools/README.md). `bin/` has one script per form cx runs
 the suite in, see [docs/Testing.md](docs/Testing.md).
 
+The recorded runs in `codingbench-cx.test/` are 278 MB and live in
+skycoin/skycoin-cx-agents. `microagents-cx.tools/codingbench-runs-fetch.sh`
+fetches them at a fixed commit, and `run-tests.sh` calls it. git ignores them
+here, so record new runs in skycoin-cx-agents.
+
 The benchmark drives each agent one-shot, as a user drives a CLI coding
 agent: `cx femtoclaw-cx ++p="TASK"` works until the agent ends its turn,
 prints the final report and exits with 0, or 1 on an error reply. It
 runs pi, an external CLI agent harness, on the same tasks inside
 bubblewrap, and `codingbench -mode agents` compares the harnesses on one
 model. The run `haiku-5-5-oneshot` has the results and charts, see
-[haiku-5-5-oneshot.agents.md](codingbench-cx.test/haiku-5-5-oneshot.agents.md).
+[haiku-5-5-oneshot.agents.md](https://github.com/skycoin/skycoin-cx-agents/blob/e4b2ecef316b9fcf95e73904118c4b09a50a54b2/codingbench-cx.test/haiku-5-5-oneshot.agents.md).
 Its 9 failed tasks came from prompts that never said what CX looks like,
-see [the audit](codingbench-cx.test/haiku-5-5-oneshot.audit.md). Every
+see [the audit](https://github.com/skycoin/skycoin-cx-agents/blob/e4b2ecef316b9fcf95e73904118c4b09a50a54b2/codingbench-cx.test/haiku-5-5-oneshot.audit.md). Every
 task now ends with a short CX reference, and `-code-tools run_cx,check`
 lets an agent run its program and the task's visible checks. On
 claude-haiku-5-5 the reference takes the three agents from 66 to 91 of
 93 agent and task pairs, and run_cx with check to 93, see
-[haiku-5-5-feedback.conditions.md](codingbench-cx.test/haiku-5-5-feedback.conditions.md).
+[haiku-5-5-feedback.conditions.md](https://github.com/skycoin/skycoin-cx-agents/blob/e4b2ecef316b9fcf95e73904118c4b09a50a54b2/codingbench-cx.test/haiku-5-5-feedback.conditions.md).
 
 ### Micro agents on the phone, cx-tui
 

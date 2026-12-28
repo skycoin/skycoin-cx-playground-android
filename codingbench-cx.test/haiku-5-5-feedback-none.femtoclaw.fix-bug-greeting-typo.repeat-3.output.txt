@@ -1,4 +1,0 @@
---- outbound channel=telegram chat_id=1 bytes=19
-femto is working...
---- outbound channel=telegram chat_id=1 bytes=119
-Fixed the typo in `/spiffs/greet.cx`. It now calls `string.PrintLine("Hello, world")`, so it will print "Hello, world".

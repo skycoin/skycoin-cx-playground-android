@@ -1,3 +1,0 @@
-
-
-Done. The `greeting` function is now in `/spiffs/util.cx`, and `cx main.cx util.cx` prints `Welcome, Ana` as before.

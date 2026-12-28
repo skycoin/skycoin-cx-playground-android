@@ -1,9 +1,0 @@
-
-
-Fixed. `largest` now seeds `max` with `values[0]` and compares from index 1 onward, so it works for any non-empty list, including all-negative ones.
-
-Verification output:
-```
-11
--2
-```

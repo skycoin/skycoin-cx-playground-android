@@ -1,3 +1,0 @@
-
-
-All 3 checks pass. The bug was in the `fahrenheit` function: it used `celsius * 5 / 9` instead of the correct `celsius * 9 / 5`, inverting the conversion ratio.
