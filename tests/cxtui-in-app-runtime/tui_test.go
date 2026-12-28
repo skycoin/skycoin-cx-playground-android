@@ -6,6 +6,7 @@ package cxtuiruntime
 import (
 	"bytes"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -13,9 +14,32 @@ import (
 	"github.com/skycoin/skycoin-cx-playground-android/store"
 )
 
-// modelReply asks for get_current_time when the request has no tool result
+// programPrimes is the CX program that the agent writes in the tests.
+const programPrimes = `package main
+
+func main() {
+	for n := 2; n < 30; n++ {
+		var prime bool = true
+		for d := 2; d*d <= n; d++ {
+			if n%d == 0 {
+				prime = false
+			}
+		}
+		if prime {
+			printf("%d ", n)
+		}
+	}
+	printf("\n")
+}
+`
+
+// modelReply asks for a tool that fits the message when there is no tool result
 // yet, and answers with text after it.
 func modelReply(body string) (int32, string) {
+	if strings.Contains(body, "Write a program") && !strings.Contains(body, "tool_result") {
+		input := `{"path":"/spiffs/primes.cx","content":` + strconv.Quote(programPrimes) + `}`
+		return 200, `{"id":"msg_test","type":"message","role":"assistant","content":[{"type":"tool_use","id":"toolu_test","name":"write_file","input":` + input + `}],"stop_reason":"tool_use"}`
+	}
 	if strings.Contains(body, "What time") && !strings.Contains(body, "tool_result") {
 		return 200, `{"id":"msg_test","type":"message","role":"assistant","content":[{"type":"tool_use","id":"toolu_test","name":"get_current_time","input":{}}],"stop_reason":"tool_use"}`
 	}
@@ -105,5 +129,21 @@ func TestIntegrationTUIAppsRunOneAfterAnother(t *testing.T) {
 	runApp(t, "Zclaw TUI", "/run squares.cx.txt\n/quit\n")
 	if out := runApp(t, "Femtoclaw TUI", "/quit\n"); !strings.Contains(out, "session ended after 0 turns") {
 		t.Fatalf("output\n%s", out)
+	}
+}
+
+// TestIntegrationTUIRunsProgramOfAgent has the agent write a program below
+// /spiffs, a folder a fresh app folder lacks, and runs it by the path the
+// agent names.
+func TestIntegrationTUIRunsProgramOfAgent(t *testing.T) {
+	for _, name := range []string{"Femtoclaw TUI", "Mimiclaw TUI"} {
+		t.Run(name, func(t *testing.T) {
+			out := runApp(t, name, "Write a program\n/run /spiffs/primes.cx\n/quit\n")
+			for _, want := range []string{"tool write_file ", "2 3 5 7 11 13 17 19 23 29", "/spiffs/primes.cx ended with code 0"} {
+				if !strings.Contains(out, want) {
+					t.Errorf("no %q in\n%s", want, out)
+				}
+			}
+		})
 	}
 }

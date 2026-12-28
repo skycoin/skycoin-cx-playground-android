@@ -493,11 +493,21 @@ func liveFilePath(agentPath str) (path str) {
 package main
 
 import "sys/os"
+import "sys/string"
 
-// liveFileWrite writes content as raw bytes. os.WriteStr would add a length
-// prefix, so the bytes go through os.WriteUI8Slice.
+// liveFileWrite writes content as raw bytes, like the PC version, and first
+// creates the folder of path, since the app starts with no spiffs folder.
 func liveFileWrite(path str, content str) (written bool) {
 	written = false
+	var folderLength i32 = 0
+	for i := 0; i < string.ByteLength(path); i++ {
+		if string.EqualityByByteValue(string.SubstringByByteRange(path, i, i + 1), "/") {
+			folderLength = i
+		}
+	}
+	if folderLength > 0 && !os.DirectoryCreate(string.SubstringByByteRange(path, 0, folderLength)) {
+		return
+	}
 	var handle i32 = os.Create(path)
 	if handle < 0 {
 		return
@@ -3555,10 +3565,16 @@ func tuiSourceRun(name str, source str) { global TuiCodeDim, TuiCodeRed
 package main
 
 import "sys/os"
+import "sys/string"
 
-// tuiFileRun runs the CX program in the sandbox file path.
+// tuiFileRun runs the CX program in the sandbox file path. The agents name
+// files from the root, as in /spiffs/primes.cx, and the sandbox does not.
 func tuiFileRun(path str) { global TuiCodeRed
-	source, found := os.ReadAllText(path)
+	var file str = path
+	if string.ByteIndexOfFirstSubstring(path, "/") == 0 {
+		file = string.SubstringByByteRange(path, 1, string.ByteLength(path))
+	}
+	source, found := os.ReadAllText(file)
 	if !found {
 		tuiPrint(TuiCodeRed, joinStrings([]str{"cannot read ", path}))
 		return

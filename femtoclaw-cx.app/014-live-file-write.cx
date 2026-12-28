@@ -1,0 +1,30 @@
+package main
+
+import "sys/os"
+import "sys/string"
+
+// liveFileWrite writes content as raw bytes, like the PC version, and first
+// creates the folder of path, since the app starts with no spiffs folder.
+func liveFileWrite(path str, content str) (written bool) {
+	written = false
+	var folderLength i32 = 0
+	for i := 0; i < string.ByteLength(path); i++ {
+		if string.EqualityByByteValue(string.SubstringByByteRange(path, i, i + 1), "/") {
+			folderLength = i
+		}
+	}
+	if folderLength > 0 && !os.DirectoryCreate(string.SubstringByByteRange(path, 0, folderLength)) {
+		return
+	}
+	var handle i32 = os.Create(path)
+	if handle < 0 {
+		return
+	}
+	var bytes []ui8 = stringToBytes(content)
+	written = true
+	if len(bytes) > 0 {
+		written = os.WriteUI8Slice(handle, bytes)
+	}
+	var closed bool = os.Close(handle)
+	written = written && closed
+}

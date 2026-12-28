@@ -1,46 +1,38 @@
 package main
 
-// Port of config.h for the anthropic backend with its default model, and of
-// the parts of nvs_keys.h, memory_keys.h, tools_gpio.c, mock_memory.c and
-// mock_system_diag_deps.c the port uses.
+// Port of femto_config.h and the channel names of bus/message_bus.h, for
+// the build the host harness models (CONFIG_SPIRAM set, ESP32-S3 target).
 
-var ZclawApiUrl str = "https://api.anthropic.com/v1/messages"
-var ZclawModel str = "claude-sonnet-4-6"
-var ZclawMaxTokens i32 = 1024
-var ZclawResponseBufferSize i32 = 16384
-var ZclawChannelReceiveBufferSize i32 = 512
-var ZclawChannelSendBufferSize i32 = 1024
-var ZclawToolResultBufferSize i32 = 512
-var ZclawMaxHistoryMessages i32 = 24
-var ZclawMaxMessageLength i32 = 1024
-var ZclawToolIdLength i32 = 64
-var ZclawToolNameLength i32 = 32
-var ZclawMaxToolRounds i32 = 5
-var ZclawTelegramMaxMessageLength i32 = 4096
-var ZclawStartCooldownMs i64 = 30000L
-var ZclawMessageReplayCooldownMs i64 = 20000L
-var ZclawLlmMaxRetries i32 = 3
-var ZclawRateLimitMaxPerHour i32 = 100
-var ZclawRateLimitMaxPerDay i32 = 1000
-var ZclawSystemPromptBufferSize i32 = 2048
-var ZclawSystemPrompt str = "You are zclaw, an AI agent running on an ESP32 with 400KB RAM and FreeRTOS. You run on the device, not in a cloud session. Be concise. Return plain text only, never markdown. Use tools to control hardware, memory, schedules, personas, and custom tools. When asked for multiple GPIO states, prefer one gpio_read_all call. Use persona tools only when the user explicitly asks to view, set, or reset persona. Do not change persona from casual wording. When asked what is saved or set on the device, verify with tools. When a custom tool returns an action, carry it out with built-in tools."
-var ZclawDeviceTarget str = "esp32-family"
-var ZclawGpioMinPin i32 = 2
-var ZclawGpioMaxPin i32 = 10
-var ZclawNvsMaxKeyLength i32 = 15
-var ZclawNvsMaxValueLength i32 = 512
-var ZclawUserMemoryKeyPrefix str = "u_"
-var ZclawMemorySlots i32 = 16
-var ZclawMemoryKeyLength i32 = 31
-var ZclawMemoryValueLength i32 = 511
-var ZclawSourceChannel str = "channel"
-var ZclawSourceTelegram str = "telegram"
-var ZclawDelayMaxMs i32 = 60000
-var ZclawMaxDynamicTools i32 = 8
-var ZclawToolNameMaxLength i32 = 24
-var ZclawToolDescriptionMaxLength i32 = 128
-var ZclawCronMaxActionLength i32 = 256
-var ZclawMockVersion str = "test-version"
+var FemtoTarget str = "esp32s3"
+var FemtoModel str = "claude-opus-4-5"
+var FemtoMaxTokens i32 = 4096
+var FemtoAgentMaxHistory i32 = 20
+var FemtoAgentMaxToolIterations i32 = 10
+var FemtoMaxToolCalls i32 = 4
+var FemtoApiPath str = "/v1/messages"
+var FemtoSpiffsMemoryDirectory str = "/spiffs/memory"
+var FemtoSpiffsSessionDirectory str = "/spiffs/sessions"
+var FemtoMemoryFile str = "/spiffs/memory/MEMORY.md"
+var FemtoSoulFile str = "/spiffs/config/SOUL.md"
+var FemtoUserFile str = "/spiffs/config/USER.md"
+var FemtoChannelTelegram str = "telegram"
+var FemtoChannelSystem str = "system"
+
+// MAX_FILE_SIZE of tools/tool_files.c.
+var ToolFilesMaxFileSize i32 = 32768
+
+// The sizes of the channel and chat_id arrays of femto_msg_t.
+var FemtoMessageChannelLength i32 = 16
+var FemtoMessageChatIdLength i32 = 32
+
+// The C buffers the port cuts where C cuts: mem_buf and recent_buf of
+// context_builder.c, the id and name of llm_tool_call_t, the fgets line of
+// session_mgr.c and the history_json buffer, FEMTO_LLM_STREAM_BUF_SIZE.
+var FemtoMemoryBufferSize i32 = 4096
+var FemtoToolCallIdLength i32 = 64
+var FemtoToolCallNameLength i32 = 32
+var FemtoSessionLineBufferSize i32 = 2048
+var FemtoHistoryBufferSize i32 = 32768
 package main
 
 import "sys/string"
@@ -75,14 +67,22 @@ type WrapperState struct {
 	inboundPosition i32
 	clientCommand str
 	backendUrl str
+	applyWrites bool
 	clockLines []str
 	clockPosition i32
+	metricsPath str
+	metricsText str
+	metricsStartNano i64
+	metricsLastNano i64
+	metricsRound i32
 	oneShot bool
 	oneShotTask str
 	oneShotReport str
 	oneShotFailed bool
 	transcriptPath str
 	transcriptText str
+	codeTools str
+	toolCommand str
 }
 package main
 
@@ -479,22 +479,34 @@ func splitLines(text str) (lines []str) {
 }
 package main
 
-// Port of channel_msg_t of messages.h, with the uptime at which the message
-// arrived, which esp_timer_get_time returns while it is processed.
-type InboundMessage struct {
-	source str
-	chatId i64
-	uptimeUs i64
-	text str
+import "sys/string"
+
+// liveFilePath maps an agent path such as /spiffs/config/SOUL.md to the
+// relative path spiffs/config/SOUL.md that the CX file sandbox accepts.
+func liveFilePath(agentPath str) (path str) {
+	path = agentPath
+	if string.ByteIndexOfFirstSubstring(path, "/") == 0 {
+		path = string.SubstringByByteRange(path, 1, string.ByteLength(path))
+	}
 }
 package main
 
 import "sys/os"
+import "sys/string"
 
-// liveFileWrite writes content as raw bytes. os.WriteStr would add a length
-// prefix, so the bytes go through os.WriteUI8Slice.
+// liveFileWrite writes content as raw bytes, like the PC version, and first
+// creates the folder of path, since the app starts with no spiffs folder.
 func liveFileWrite(path str, content str) (written bool) {
 	written = false
+	var folderLength i32 = 0
+	for i := 0; i < string.ByteLength(path); i++ {
+		if string.EqualityByByteValue(string.SubstringByByteRange(path, i, i + 1), "/") {
+			folderLength = i
+		}
+	}
+	if folderLength > 0 && !os.DirectoryCreate(string.SubstringByByteRange(path, 0, folderLength)) {
+		return
+	}
 	var handle i32 = os.Create(path)
 	if handle < 0 {
 		return
@@ -606,15 +618,24 @@ package main
 
 import "sys/string"
 import "sys/os"
+import "sys/time"
 
 // wrapperInit chooses the wrapper implementation from the command line:
 // ++mode=live|record|replay, ++tape=FILE, ++inbound=FILE, ++client=COMMAND
 // and ++backend=URL. In record and live mode ++clock=FILE gives the clock
 // values, one per line, read in turn and the last one again when used up,
-// so a test can set the clock. ++p=TASK is one-shot mode: TASK is the only
-// inbound message, the mode defaults to live, and only the final reply is
-// printed (see wrapperFinish).
-func wrapperInit() { global gWrapperState, WrapperModeReplay, WrapperModeRecord, WrapperModeLive, ZclawSourceTelegram
+// so a test can set the clock. ++apply=1 makes a replay also apply the recorded file
+// writes, so the final files of a recording can be rebuilt from its tape.
+// ++metrics=FILE makes wrapperFinish write the time of each model round to FILE.
+// ++p=TASK is one-shot mode: TASK is the only inbound message, the mode
+// defaults to live, and only the final reply is printed (see wrapperFinish).
+// ++code-tools=run_cx,check adds the code tools, and live and record mode
+// run them with ++tool-command plus -name NAME -input FILE.
+func wrapperInit() { global gWrapperState, WrapperModeReplay, WrapperModeRecord, WrapperModeLive, FemtoChannelTelegram
+	gWrapperState.metricsStartNano = time.UnixNano()
+	gWrapperState.metricsLastNano = gWrapperState.metricsStartNano
+	gWrapperState.metricsPath = wrapperArgument("metrics", "")
+	gWrapperState.metricsText = ""
 	gWrapperState.byteStrings = byteTable()
 	gWrapperState.oneShotTask = wrapperArgument("p", "")
 	gWrapperState.oneShot = string.ByteLength(gWrapperState.oneShotTask) > 0
@@ -622,6 +643,8 @@ func wrapperInit() { global gWrapperState, WrapperModeReplay, WrapperModeRecord,
 	gWrapperState.oneShotFailed = false
 	gWrapperState.transcriptPath = wrapperArgument("transcript", "")
 	gWrapperState.transcriptText = ""
+	gWrapperState.codeTools = wrapperArgument("code-tools", "")
+	gWrapperState.toolCommand = wrapperArgument("tool-command", "")
 	var defaultMode str = "replay"
 	if gWrapperState.oneShot {
 		defaultMode = "live"
@@ -631,6 +654,7 @@ func wrapperInit() { global gWrapperState, WrapperModeReplay, WrapperModeRecord,
 	gWrapperState.clientCommand = wrapperArgument("client", "backendstore")
 	gWrapperState.backendUrl = wrapperArgument("backend", "http://127.0.0.1:18080")
 	gWrapperState.recordedTape = ""
+	gWrapperState.applyWrites = string.EqualityByByteValue(wrapperArgument("apply", "0"), "1")
 	if string.EqualityByByteValue(mode, "replay") {
 		gWrapperState.mode = WrapperModeReplay
 		tapeText, tapeFound := os.ReadAllText(gWrapperState.tapePath)
@@ -656,7 +680,7 @@ func wrapperInit() { global gWrapperState, WrapperModeReplay, WrapperModeRecord,
 		gWrapperState.clockLines = splitLines(clockText)
 	}
 	if gWrapperState.oneShot {
-		gWrapperState.inboundLines = []str{joinStrings([]str{ZclawSourceTelegram, "\t1\t0\t", tapeEscape(gWrapperState.oneShotTask)})}
+		gWrapperState.inboundLines = []str{joinStrings([]str{FemtoChannelTelegram, "\t1\t", tapeEscape(gWrapperState.oneShotTask)})}
 		return
 	}
 	var inboundPath str = wrapperArgument("inbound", "inbound.txt")
@@ -670,10 +694,12 @@ package main
 
 import "sys/string"
 import "sys/os"
+import "sys/time"
 
 // wrapperFinish writes the recorded tape, or checks that a replay read all of
-// it. In one-shot mode it writes the responses to ++transcript, prints the
-// final reply and exits with 1 when the agent ended its turn with an error.
+// it, and writes the round times when ++metrics names a file. In one-shot
+// mode it writes the outbound messages to ++transcript, prints the final
+// reply and exits with 1 when the agent ended its turn with an error.
 func wrapperFinish() { global gWrapperState, WrapperModeRecord, WrapperModeReplay
 	if gWrapperState.mode == WrapperModeRecord {
 		if !liveFileWrite(gWrapperState.tapePath, gWrapperState.recordedTape) {
@@ -683,6 +709,13 @@ func wrapperFinish() { global gWrapperState, WrapperModeRecord, WrapperModeRepla
 	if gWrapperState.mode == WrapperModeReplay {
 		if gWrapperState.tapePosition != len(gWrapperState.tapeLines) {
 			fatalStop(joinStrings([]str{"replay read ", i32.str(gWrapperState.tapePosition), " of ", i32.str(len(gWrapperState.tapeLines)), " tape records"}))
+		}
+	}
+	if string.ByteLength(gWrapperState.metricsPath) > 0 {
+		var now i64 = time.UnixNano()
+		var metrics str = joinStrings([]str{gWrapperState.metricsText, "total\t", i64.str(now - gWrapperState.metricsStartNano), "\t", i64.str(now - gWrapperState.metricsLastNano), "\n"})
+		if !liveFileWrite(gWrapperState.metricsPath, metrics) {
+			fatalStop(joinStrings([]str{"cannot write metrics ", gWrapperState.metricsPath}))
 		}
 	}
 	if !gWrapperState.oneShot {
@@ -697,6 +730,195 @@ func wrapperFinish() { global gWrapperState, WrapperModeRecord, WrapperModeRepla
 	if gWrapperState.oneShotFailed || string.ByteLength(gWrapperState.oneShotReport) == 0 {
 		os.Exit(1)
 	}
+}
+package main
+
+import "sys/string"
+import "sys/os"
+
+// fileRead is the file system wrapper for reading a whole file.
+func fileRead(path str) (content str, found bool) { global gWrapperState, WrapperModeReplay, WrapperModeRecord
+	content = ""
+	found = false
+	if gWrapperState.mode == WrapperModeReplay {
+		var fields []str = tapeNext("file-read", 4)
+		if !string.EqualityByByteValue(fields[1], path) {
+			fatalStop(joinStrings([]str{"file-read of '", path, "', the tape has '", fields[1], "'"}))
+		}
+		found = string.EqualityByByteValue(fields[2], "found")
+		content = fields[3]
+		return
+	}
+	content, found = os.ReadAllText(liveFilePath(path))
+	if !found {
+		content = ""
+	}
+	if gWrapperState.mode == WrapperModeRecord {
+		var presence str = "missing"
+		if found {
+			presence = "found"
+		}
+		tapeRecord([]str{"file-read", path, presence, content})
+	}
+}
+package main
+
+import "sys/string"
+import "sys/os"
+
+// fileAppendOpen is the file system wrapper for fopen(path, "a"), which
+// creates a missing file. It records nothing of its own: the caller makes
+// the record nextKind only when the open worked, so a replay reads the
+// outcome from the kind of the next record.
+func fileAppendOpen(path str, nextKind str) (opened bool) { global gWrapperState, WrapperModeReplay
+	if gWrapperState.mode == WrapperModeReplay {
+		opened = string.EqualityByByteValue(tapePeekKind(), nextKind)
+		return
+	}
+	existing, found := os.ReadAllText(liveFilePath(path))
+	opened = found
+	if !opened {
+		opened = liveFileWrite(liveFilePath(path), "")
+	}
+}
+package main
+
+import "sys/string"
+import "sys/os"
+
+// fileAppend is the file system wrapper for appending to a file. A replay
+// checks that the port appends what the recording did, and writes only with
+// ++apply=1.
+func fileAppend(path str, content str) (appended bool) { global gWrapperState, WrapperModeReplay, WrapperModeRecord
+	appended = true
+	if gWrapperState.mode == WrapperModeReplay {
+		var fields []str = tapeNext("file-append", 3)
+		if !string.EqualityByByteValue(fields[1], path) {
+			fatalStop(joinStrings([]str{"file-append to '", path, "', the tape has '", fields[1], "'"}))
+		}
+		if !string.EqualityByByteValue(fields[2], content) {
+			fatalStop(joinStrings([]str{"file-append to '", path, "' differs from the tape"}))
+		}
+		if gWrapperState.applyWrites {
+			existing, found := os.ReadAllText(liveFilePath(path))
+			if !found {
+				existing = ""
+			}
+			appended = liveFileWrite(liveFilePath(path), string.Concatenation(existing, content))
+		}
+		return
+	}
+	existing, found := os.ReadAllText(liveFilePath(path))
+	if !found {
+		existing = ""
+	}
+	appended = liveFileWrite(liveFilePath(path), string.Concatenation(existing, content))
+	if gWrapperState.mode == WrapperModeRecord {
+		tapeRecord([]str{"file-append", path, content})
+	}
+}
+package main
+
+import "sys/string"
+
+// fileWrite is the file system wrapper for replacing a whole file, the port
+// of fopen with "w" and fwrite. A replay checks the write against the tape
+// and returns the recorded result; with ++apply=1 it also writes the file.
+func fileWrite(path str, content str) (written bool) { global gWrapperState, WrapperModeReplay, WrapperModeRecord
+	if gWrapperState.mode == WrapperModeReplay {
+		var fields []str = tapeNext("file-write", 4)
+		if !string.EqualityByByteValue(fields[1], path) {
+			fatalStop(joinStrings([]str{"file-write to '", path, "', the tape has '", fields[1], "'"}))
+		}
+		if !string.EqualityByByteValue(fields[2], content) {
+			fatalStop(joinStrings([]str{"file-write to '", path, "' differs from the tape"}))
+		}
+		written = string.EqualityByByteValue(fields[3], "ok")
+		if written && gWrapperState.applyWrites {
+			written = liveFileWrite(liveFilePath(path), content)
+		}
+		return
+	}
+	written = liveFileWrite(liveFilePath(path), content)
+	if gWrapperState.mode == WrapperModeRecord {
+		var result str = "failed"
+		if written {
+			result = "ok"
+		}
+		tapeRecord([]str{"file-write", path, content, result})
+	}
+}
+package main
+
+import "sys/string"
+import "sys/os"
+
+// dirList is the file system wrapper for listing the files of /spiffs, the
+// port of opendir and readdir. SPIFFS is flat, so the names are the file
+// paths below /spiffs in byte order. A phone cannot start backendstore
+// listdir, so the app build walks spiffs with os.DirectoryList and sorts
+// the paths the way listdir does.
+func dirList() (names []str, found bool) { global gWrapperState, WrapperModeReplay, WrapperModeRecord
+	var listing str = ""
+	if gWrapperState.mode == WrapperModeReplay {
+		var fields []str = tapeNext("dir-list", 4)
+		found = string.EqualityByByteValue(fields[2], "ok")
+		listing = fields[3]
+	} else {
+		var paths []str
+		var directories []str = []str{""}
+		found = true
+		for d := 0; d < len(directories); d++ {
+			var directory str = "spiffs"
+			var prefix str = ""
+			if string.ByteLength(directories[d]) > 0 {
+				directory = string.Concatenation("spiffs/", directories[d])
+				prefix = string.Concatenation(directories[d], "/")
+			}
+			entries, listed := os.DirectoryList(directory)
+			if !listed && d == 0 {
+				found = false
+			}
+			var lines []str = splitLines(entries)
+			for e := 0; e < len(lines); e++ {
+				var length i32 = string.ByteLength(lines[e])
+				if string.EqualityByByteValue(string.SubstringByByteRange(lines[e], length - 1, length), "/") {
+					directories = append(directories, string.Concatenation(prefix, string.SubstringByByteRange(lines[e], 0, length - 1)))
+				} else {
+					paths = append(paths, string.Concatenation(prefix, lines[e]))
+				}
+			}
+		}
+		for i := 1; i < len(paths); i++ {
+			var current str = paths[i]
+			var j i32 = i
+			var moving bool = true
+			for moving {
+				if j == 0 {
+					moving = false
+				} else if string.OrderingByByteValue(paths[j - 1], current) <= 0 {
+					moving = false
+				} else {
+					paths[j] = paths[j - 1]
+					j = j - 1
+				}
+			}
+			paths[j] = current
+		}
+		if found {
+			for p := 0; p < len(paths); p++ {
+				listing = joinStrings([]str{listing, paths[p], "\n"})
+			}
+		}
+		if gWrapperState.mode == WrapperModeRecord {
+			var result str = "failed"
+			if found {
+				result = "ok"
+			}
+			tapeRecord([]str{"dir-list", "/spiffs", result, listing})
+		}
+	}
+	names = splitLines(listing)
 }
 package main
 
@@ -723,23 +945,6 @@ func clockNow() (epoch i64) { global gWrapperState, WrapperModeReplay, WrapperMo
 	}
 	if gWrapperState.mode == WrapperModeRecord {
 		tapeRecord([]str{"clock", i64.str(epoch)})
-	}
-}
-package main
-
-import "sys/string"
-
-// urlPath returns the path of url, from the first slash after the host.
-func urlPath(url str) (path str) {
-	var rest str = url
-	var scheme i32 = string.ByteIndexOfFirstSubstring(rest, "://")
-	if scheme >= 0 {
-		rest = string.SubstringByByteRange(rest, scheme + 3, string.ByteLength(rest))
-	}
-	var slash i32 = string.ByteIndexOfFirstSubstring(rest, "/")
-	path = "/"
-	if slash >= 0 {
-		path = string.SubstringByByteRange(rest, slash, string.ByteLength(rest))
 	}
 }
 package main
@@ -784,13 +989,19 @@ func netPost(url str, body str) (status i32, reply str) { global gWrapperState, 
 }
 package main
 
+// Port of femto_msg_t of bus/message_bus.h.
+type InboundMessage struct {
+	channel str
+	chatId str
+	content str
+}
+package main
+
 import "sys/string"
 
-// inboundNext is the wrapper for the input queue that agent_task reads.
-// Live messages come from the ++inbound file, one per line as source
-// (telegram or channel), chat id, arrival uptime in milliseconds and text,
-// separated by tabs. The uptime is an input of the message: the agent's
-// clock does not move while it processes one.
+// inboundNext is the wrapper for the inbound message queue, the port of
+// message_bus_pop_inbound. Live messages come from the ++inbound file, one
+// per line as channel, chat id and content separated by tabs.
 func inboundNext() (message InboundMessage, found bool) { global gWrapperState, WrapperModeReplay, WrapperModeRecord
 	found = false
 	if gWrapperState.mode == WrapperModeReplay {
@@ -799,11 +1010,11 @@ func inboundNext() (message InboundMessage, found bool) { global gWrapperState, 
 			var end []str = tapeNext("inbound-end", 1)
 			return
 		}
-		var fields []str = tapeNext("inbound", 5)
-		if gWrapperState.oneShot && !string.EqualityByByteValue(fields[4], gWrapperState.oneShotTask) {
+		var fields []str = tapeNext("inbound", 4)
+		if gWrapperState.oneShot && !string.EqualityByByteValue(fields[3], gWrapperState.oneShotTask) {
 			fatalStop("the tape's inbound message differs from ++p")
 		}
-		message = InboundMessage{source: fields[1], chatId: string.ParseDecimalI64(fields[2]), uptimeUs: string.ParseDecimalI64(fields[3]), text: fields[4]}
+		message = InboundMessage{channel: fields[1], chatId: fields[2], content: fields[3]}
 		found = true
 		return
 	}
@@ -815,13 +1026,31 @@ func inboundNext() (message InboundMessage, found bool) { global gWrapperState, 
 	}
 	var fields []str = tapeSplitFields(gWrapperState.inboundLines[gWrapperState.inboundPosition])
 	gWrapperState.inboundPosition = gWrapperState.inboundPosition + 1
-	if len(fields) != 4 {
-		fatalStop(joinStrings([]str{"inbound line ", i32.str(gWrapperState.inboundPosition), " needs source, chat id, uptime and text"}))
+	if len(fields) != 3 {
+		fatalStop(joinStrings([]str{"inbound line ", i32.str(gWrapperState.inboundPosition), " needs channel, chat id and content"}))
 	}
-	message = InboundMessage{source: fields[0], chatId: string.ParseDecimalI64(fields[1]), uptimeUs: string.ParseDecimalI64(fields[2]) * 1000L, text: fields[3]}
+	message = InboundMessage{channel: fields[0], chatId: fields[1], content: fields[2]}
 	found = true
 	if gWrapperState.mode == WrapperModeRecord {
-		tapeRecord([]str{"inbound", message.source, i64.str(message.chatId), i64.str(message.uptimeUs), message.text})
+		tapeRecord([]str{"inbound", message.channel, message.chatId, message.content})
+	}
+}
+package main
+
+import "sys/string"
+
+// inboundMessageFit cuts the channel and chat id of message to the char
+// arrays of femto_msg_t, as strncpy in message_bus_pop_inbound does. C cuts
+// without a word; the port reports it.
+func inboundMessageFit(message InboundMessage) (fitted InboundMessage) { global FemtoMessageChannelLength, FemtoMessageChatIdLength
+	fitted = message
+	if string.ByteLength(message.channel) > FemtoMessageChannelLength - 1 {
+		portReport(joinStrings([]str{"message_bus: a channel of ", i32.str(string.ByteLength(message.channel)), " bytes cut to ", i32.str(FemtoMessageChannelLength - 1), ", as femto_msg_t holds it"}))
+		fitted.channel = string.SubstringByByteRange(message.channel, 0, FemtoMessageChannelLength - 1)
+	}
+	if string.ByteLength(message.chatId) > FemtoMessageChatIdLength - 1 {
+		portReport(joinStrings([]str{"message_bus: a chat id of ", i32.str(string.ByteLength(message.chatId)), " bytes cut to ", i32.str(FemtoMessageChatIdLength - 1), ", as femto_msg_t holds it"}))
+		fitted.chatId = string.SubstringByByteRange(message.chatId, 0, FemtoMessageChatIdLength - 1)
 	}
 }
 package main
@@ -2074,366 +2303,346 @@ func dateParseHttp(text str) (unixTime i32, parsed bool) {
 }
 package main
 
-import "sys/string"
-
-// truncateBytes keeps the first limit bytes of s, as strncpy or snprintf
-// into a buffer of limit + 1 bytes does. It may cut a UTF-8 sequence, as C does.
-func truncateBytes(s str, limit i32) (kept str) {
-	kept = s
-	if string.ByteLength(s) > limit {
-		kept = string.SubstringByByteRange(s, 0, limit)
-	}
-}
-package main
-
-// Port of conversation_msg_t of json_util.h. truncated is set when content
-// was cut to fit, which makes the tool input of a tool_use message invalid
-// JSON for cJSON_Parse.
-type ConversationMessage struct {
-	role str
-	// JSON outside the LLM path: a tool_use message keeps its input as JSON text; keep typed arguments, print at request time
-	content str
-	truncated bool
-	toolUse bool
-	toolResult bool
-	toolId str
-	toolName str
-}
-package main
-
-// The static state of agent.c and ratelimit.c, and the key value store of
-// memory.c and the user tools of user_tools.c as the host mocks keep them.
-type AgentState struct {
-	history []ConversationMessage
-	persona str
-	paused bool
-	lastStartResponseUs i64
-	lastNonCommandResponseUs i64
-	lastNonCommandText str
-	requestsThisHour i32
-	requestsToday i32
-	lastHour i64
-	lastDay i64
-	lastYear i64
-	memoryKeys []str
-	memoryValues []str
-	userToolNames []str
-	userToolDescriptions []str
-	userToolActions []str
-}
-package main
-
-var gAgentState AgentState
-package main
-
-import "sys/string"
-
-// memoryFind returns the index of key in the store, or -1.
-func memoryFind(key str) (index i32) { global gAgentState
-	index = -1
-	for i := 0; i < len(gAgentState.memoryKeys); i++ {
-		// string on hot path: string keyed linear lookup, also for the rl_ and persona keys every round;
-		// give the system keys fixed slots and ids
-		if string.EqualityByByteValue(gAgentState.memoryKeys[i], key) {
-			index = i
-			return
-		}
-	}
-}
-package main
-
-import "sys/string"
-
-// Port of memory_get of memory.h, as test/host/mock_memory.c implements it.
-func memoryGet(key str) (value str, found bool) { global gAgentState
-	value = ""
-	found = false
-	if string.ByteLength(key) == 0 {
-		return
-	}
-	var index i32 = memoryFind(key)
-	if index < 0 {
-		return
-	}
-	value = gAgentState.memoryValues[index]
-	found = true
-}
-package main
-
-import "sys/string"
-
-// Port of memory_set of memory.h, as test/host/mock_memory.c implements it:
-// 16 entries with keys of up to 31 bytes and values of up to 511 bytes. A
-// full store drops the value and still reports success, like the mock.
-func memorySet(key str, value str) (stored bool) { global gAgentState, ZclawMemoryValueLength, ZclawMemorySlots, ZclawMemoryKeyLength
-	stored = false
-	if string.ByteLength(key) == 0 {
-		return
-	}
-	stored = true
-	var index i32 = memoryFind(key)
-	if index >= 0 {
-		gAgentState.memoryValues[index] = truncateBytes(value, ZclawMemoryValueLength)
-		return
-	}
-	if len(gAgentState.memoryKeys) >= ZclawMemorySlots {
-		return
-	}
-	gAgentState.memoryKeys = append(gAgentState.memoryKeys, truncateBytes(key, ZclawMemoryKeyLength))
-	gAgentState.memoryValues = append(gAgentState.memoryValues, truncateBytes(value, ZclawMemoryValueLength))
-}
-package main
-
-// Port of memory_delete of memory.h, as test/host/mock_memory.c implements it.
-func memoryDelete(key str) (deleted bool) { global gAgentState
-	deleted = false
-	var index i32 = memoryFind(key)
-	if index < 0 {
-		return
-	}
-	var keys []str
-	var values []str
-	for i := 0; i < len(gAgentState.memoryKeys); i++ {
-		if i != index {
-			keys = append(keys, gAgentState.memoryKeys[i])
-			values = append(values, gAgentState.memoryValues[i])
-		}
-	}
-	gAgentState.memoryKeys = keys
-	gAgentState.memoryValues = values
-	deleted = true
-}
-package main
-
-import "sys/string"
-
-// Port of is_whitespace_char of agent_commands.c for the one byte string c.
-func agentIsWhitespace(c str) (whitespace bool) {
-	// string on hot path: four string compares per byte; compare the byte value with 32, 9, 13 and 10
-	whitespace = string.EqualityByByteValue(c, " ") || string.EqualityByByteValue(c, "\t") || string.EqualityByByteValue(c, "\r") || string.EqualityByByteValue(c, "\n")
-}
-package main
-
-import "sys/string"
-
-// agentSkipWhitespace returns message without its leading white space, the
-// while loop that starts each function of agent_commands.c.
-func agentSkipWhitespace(message str) (rest str) {
-	var count i32 = string.ByteLength(message)
-	var i i32 = 0
-	// string on hot path: a one byte string per leading byte; test byte values from string.BytesOfString
-	for i < count && agentIsWhitespace(string.SubstringByByteRange(message, i, i + 1)) {
-		i++
-	}
-	rest = string.SubstringByByteRange(message, i, count)
-}
-package main
-
-import "sys/string"
-
-// Port of agent_is_command of agent_commands.c: "/<name>", "/<name> payload"
-// and "/<name>@bot payload".
-func agentIsCommand(message str, name str) (command bool) {
-	command = false
-	var rest str = agentSkipWhitespace(message)
-	var count i32 = string.ByteLength(rest)
-	var nameLength i32 = string.ByteLength(name)
-	if nameLength == 0 || count == 0 || !string.EqualityByByteValue(string.SubstringByByteRange(rest, 0, 1), "/") {
-		return
-	}
-	if count < 1 + nameLength || !string.EqualityByByteValue(string.SubstringByByteRange(rest, 1, 1 + nameLength), name) {
-		return
-	}
-	var cursor i32 = 1 + nameLength
-	if cursor == count {
-		command = true
-		return
-	}
-	var next str = string.SubstringByByteRange(rest, cursor, cursor + 1)
-	if agentIsWhitespace(next) {
-		command = true
-		return
-	}
-	command = string.EqualityByByteValue(next, "@") && cursor + 1 < count
-}
-package main
-
-import "sys/string"
-
-// Port of agent_is_slash_command of agent_commands.c.
-func agentIsSlashCommand(message str) (slash bool) {
-	var rest str = agentSkipWhitespace(message)
-	slash = string.ByteLength(rest) > 0 && string.EqualityByByteValue(string.SubstringByByteRange(rest, 0, 1), "/")
-}
-package main
-
-import "sys/string"
-
-// Port of agent_is_cron_trigger_message of agent_commands.c.
-func agentIsCronTrigger(message str) (trigger bool) {
-	trigger = string.ByteIndexOfFirstSubstring(agentSkipWhitespace(message), "[CRON ") == 0
-}
-package main
-
-// Port of is_local_admin_command of agent.c and local_admin_is_command of
-// local_admin.c.
-func localAdminIsCommand(message str) (command bool) {
-	command = agentIsCommand(message, "gpio") || agentIsCommand(message, "diag") || agentIsCommand(message, "reboot") || agentIsCommand(message, "wifi") || agentIsCommand(message, "bootcount") || agentIsCommand(message, "factory-reset")
-}
-package main
-
-import "sys/string"
-
-// Port of persona_instruction of agent_prompt.c.
-func agentPersonaInstruction(persona str) (instruction str) {
-	instruction = "Use direct, plain wording."
-	// string on hot path: persona compared as text; keep the persona as an enum and index a table of instructions
-	if string.EqualityByByteValue(persona, "friendly") {
-		instruction = "Use warm, approachable wording while staying concise."
-	} else if string.EqualityByByteValue(persona, "technical") {
-		instruction = "Use precise technical language and concrete terminology."
-	} else if string.EqualityByByteValue(persona, "witty") {
-		instruction = "Use a lightly witty tone; at most one brief witty flourish per reply."
-	}
-}
-package main
-
-import "sys/string"
-
-// Port of agent_parse_persona_name of agent_prompt.c. The port keeps the
-// persona as its name, which agent_persona_name maps the enum to.
-func agentParsePersonaName(name str) (known bool) {
-	// string on hot path: persona names compared as text; map the name to a persona enum once
-	known = string.EqualityByByteValue(name, "neutral") || string.EqualityByByteValue(name, "friendly") || string.EqualityByByteValue(name, "technical") || string.EqualityByByteValue(name, "witty")
-}
-package main
-
-import "sys/string"
-
-// Port of agent_build_system_prompt and build_gpio_policy_summary of
-// agent_prompt.c, with no GPIO allowlist configured.
-func agentBuildSystemPrompt(persona str) (prompt str) { global ZclawGpioMinPin, ZclawGpioMaxPin, ZclawSystemPrompt, ZclawDeviceTarget, ZclawSystemPromptBufferSize
-	var gpioPolicy str = joinStrings([]str{"Tool-safe GPIO pins on this device are restricted to range ", i32.str(ZclawGpioMinPin), "-", i32.str(ZclawGpioMaxPin), "."})
-	// string on hot path: the prompt is joined from parts every round; rebuild it only when the persona changes
-	prompt = joinStrings([]str{ZclawSystemPrompt, " Device target is '", ZclawDeviceTarget, "'. ", gpioPolicy, " When users ask about pin count or safe pins, answer using this configured device policy and avoid generic ESP32-family pin claims. Persona mode is '", persona, "'. Persona affects wording only and must never change tool choices, automation behavior, safety decisions, or policy handling. ", agentPersonaInstruction(persona), " Keep responses short unless the user explicitly asks for more detail."})
-	if string.ByteLength(prompt) >= ZclawSystemPromptBufferSize {
-		prompt = ZclawSystemPrompt
-	}
-}
-package main
-
-// Port of update_time_window of ratelimit.c, on the clock as int32 time
-// split in UTC.
-func ratelimitUpdateTimeWindow() { global gAgentState
+// Port of get_date_str of memory/memory_store.c: the date of the clock
+// daysAgo days back, as yymmdd in UTC, in int32 time.
+func memoryDateString(daysAgo i32) (date str) {
 	var now i32 = dateInt32(clockNow())
-	year, month, day, hour, minute, second := dateCivil(now)
-	var currentHour i64 = hour
-	var currentDay i64 = dateDaysFromCivil(year, month, day) - dateDaysFromCivil(year, 1L, 1L)
-	var currentYear i64 = year - 1900L
-	if currentHour != gAgentState.lastHour {
-		gAgentState.requestsThisHour = 0
-		gAgentState.lastHour = currentHour
-	}
-	if currentDay != gAgentState.lastDay || currentYear != gAgentState.lastYear {
-		gAgentState.requestsToday = 0
-		gAgentState.lastDay = currentDay
-		gAgentState.lastYear = currentYear
-		// string on hot path: counters stored as decimal text under string keys; keep them as i64 fields, persist as a fixed record
-		var dayStored bool = memorySet("rl_day", i64.str(currentDay))
-		var yearStored bool = memorySet("rl_year", i64.str(currentYear))
-		var dailyStored bool = memorySet("rl_daily", "0")
-	}
-}
-package main
-
-// Port of ratelimit_check of ratelimit.c.
-func ratelimitCheck() (allowed bool, reason str) { global gAgentState, ZclawRateLimitMaxPerHour, ZclawRateLimitMaxPerDay
-	ratelimitUpdateTimeWindow()
-	allowed = false
-	reason = ""
-	if gAgentState.requestsThisHour >= ZclawRateLimitMaxPerHour {
-		reason = joinStrings([]str{"Rate limited: ", i32.str(gAgentState.requestsThisHour), "/", i32.str(ZclawRateLimitMaxPerHour), " requests this hour. Try again later."})
-		return
-	}
-	if gAgentState.requestsToday >= ZclawRateLimitMaxPerDay {
-		reason = joinStrings([]str{"Daily limit reached: ", i32.str(gAgentState.requestsToday), "/", i32.str(ZclawRateLimitMaxPerDay), " requests today. Resets at midnight."})
-		return
-	}
-	allowed = true
-}
-package main
-
-// Port of ratelimit_record_request of ratelimit.c.
-func ratelimitRecordRequest() { global gAgentState
-	ratelimitUpdateTimeWindow()
-	gAgentState.requestsThisHour = gAgentState.requestsThisHour + 1
-	gAgentState.requestsToday = gAgentState.requestsToday + 1
-	// string on hot path: the daily count is formatted and stored under a string key every round; keep an i32 field
-	var stored bool = memorySet("rl_daily", i32.str(gAgentState.requestsToday))
+	date = dateFormat(dateInt32(i32.i64(now) - i32.i64(daysAgo) * 86400L))
 }
 package main
 
 import "sys/string"
 
-// Port of history_add of agent.c. A full history drops its oldest message,
-// and every field is cut to its C buffer.
-func historyAdd(role str, content str, toolUse bool, toolResult bool, toolId str, toolName str) { global gAgentState, ZclawMaxHistoryMessages, ZclawMaxMessageLength, ZclawToolIdLength, ZclawToolNameLength
-	var history []ConversationMessage
-	var first i32 = 0
-	if len(gAgentState.history) >= ZclawMaxHistoryMessages {
-		first = 1
+// Port of memory_read_long_term of memory/memory_store.c, which reads into
+// the 4096 byte mem_buf of context_build_system_prompt. C cuts the rest
+// without a word; the port reports it.
+func memoryReadLongTerm() (content str, found bool) { global FemtoMemoryFile, FemtoMemoryBufferSize
+	content, found = fileRead(FemtoMemoryFile)
+	var size i32 = string.ByteLength(content)
+	if size > FemtoMemoryBufferSize - 1 {
+		portReport(joinStrings([]str{"memory ", FemtoMemoryFile, ": ", i32.str(size), " bytes cut to ", i32.str(FemtoMemoryBufferSize - 1), ", as fread into mem_buf does"}))
+		content = string.SubstringByByteRange(content, 0, FemtoMemoryBufferSize - 1)
 	}
-	for i := first; i < len(gAgentState.history); i++ {
-		history = append(history, gAgentState.history[i])
-	}
-	var message ConversationMessage
-	// string on hot path: the role is kept as text; use a role enum (user, assistant)
-	message.role = truncateBytes(role, 15)
-	message.content = truncateBytes(content, ZclawMaxMessageLength - 1)
-	message.truncated = string.ByteLength(content) > ZclawMaxMessageLength - 1
-	message.toolUse = toolUse
-	message.toolResult = toolResult
-	message.toolId = truncateBytes(toolId, ZclawToolIdLength - 1)
-	message.toolName = truncateBytes(toolName, ZclawToolNameLength - 1)
-	history = append(history, message)
-	gAgentState.history = history
-}
-package main
-
-// Port of history_rollback_to of agent.c.
-func historyRollback(marker i32) { global gAgentState
-	if marker < 0 || marker >= len(gAgentState.history) {
-		return
-	}
-	var history []ConversationMessage
-	for i := 0; i < marker; i++ {
-		history = append(history, gAgentState.history[i])
-	}
-	gAgentState.history = history
 }
 package main
 
 import "sys/string"
 
-// Port of history_has_prior_tool_use of json_util.c. The field goes through
-// a local, since CX gets `s.flag && f()` wrong when flag is a struct field.
-func historyHasPriorToolUse(history []ConversationMessage, index i32, toolId str) (found bool) {
-	found = false
-	if string.ByteLength(toolId) == 0 {
-		return
-	}
-	for i := 0; i < index; i++ {
-		var toolUse bool = history[i].toolUse
-		// string on hot path: tool_use and tool_result matched by id text every round; link them by history index
-		if toolUse && string.EqualityByByteValue(history[i].toolId, toolId) {
-			found = true
-			return
+// Port of memory_read_recent of memory/memory_store.c into the 4096 byte
+// recent_buf of context_build_system_prompt. It stops at a full buffer,
+// before it reads the clock for the next day, and cuts a note to the room
+// left, which C does without a word and the port reports. A separator with
+// less room than it needs makes C write past the buffer, which the port
+// reports and does not follow.
+func memoryReadRecent(days i32) (notes str) { global FemtoSpiffsMemoryDirectory, FemtoMemoryBufferSize
+	notes = ""
+	var size i32 = FemtoMemoryBufferSize
+	var offset i32 = 0
+	for i := 0; i < days && offset < size - 1; i++ {
+		var date str = memoryDateString(i)
+		var path str = joinStrings([]str{FemtoSpiffsMemoryDirectory, "/", date, ".md"})
+		content, found := fileRead(path)
+		if found {
+			if offset > 0 && offset < size - 4 {
+				if size - offset <= 5 {
+					portReport(joinStrings([]str{"memory ", path, ": the separator does not fit, C writes past recent_buf here"}))
+					return
+				}
+				notes = string.Concatenation(notes, "\n---\n")
+				offset = offset + 5
+			}
+			var room i32 = size - offset - 1
+			if string.ByteLength(content) > room {
+				portReport(joinStrings([]str{"memory ", path, ": ", i32.str(string.ByteLength(content)), " bytes cut to ", i32.str(room), ", as fread into recent_buf does"}))
+				content = string.SubstringByByteRange(content, 0, room)
+			}
+			notes = string.Concatenation(notes, content)
+			offset = offset + string.ByteLength(content)
 		}
 	}
 }
 package main
 
-// Port of tool_def_t of tools.h, without the execute pointer.
+import "sys/string"
+
+// skillReadLine is fgets into a buffer of size bytes over a file read
+// whole: up to size - 1 bytes from position, ending after the first newline.
+func skillReadLine(content str, position i32, size i32) (line str, next i32, found bool) {
+	var count i32 = string.ByteLength(content)
+	found = position < count
+	line = ""
+	next = position
+	if !found {
+		return
+	}
+	var end i32 = position + size - 1
+	if end > count {
+		end = count
+	}
+	var rest str = string.SubstringByByteRange(content, position, end)
+	var newline i32 = string.ByteIndexOfFirstSubstring(rest, "\n")
+	if newline >= 0 {
+		rest = string.SubstringByByteRange(rest, 0, newline + 1)
+	}
+	line = rest
+	next = position + string.ByteLength(rest)
+}
+package main
+
+import "sys/string"
+
+// Port of extract_title of skills/skill_loader.c: drop a leading "# ",
+// trim trailing newlines, carriage returns and spaces, and keep what fits
+// in a buffer of size bytes.
+func skillExtractTitle(line str, size i32) (title str) {
+	title = line
+	if string.ByteIndexOfFirstSubstring(title, "# ") == 0 {
+		title = string.SubstringByByteRange(title, 2, string.ByteLength(title))
+	}
+	var length i32 = string.ByteLength(title)
+	var trimming bool = true
+	for trimming && length > 0 {
+		var last str = string.SubstringByByteRange(title, length - 1, length)
+		trimming = string.EqualityByByteValue(last, "\n") || string.EqualityByByteValue(last, "\r") || string.EqualityByByteValue(last, " ")
+		if trimming {
+			length--
+		}
+	}
+	if length > size - 1 {
+		length = size - 1
+	}
+	title = string.SubstringByByteRange(title, 0, length)
+}
+package main
+
+import "sys/string"
+
+// Port of extract_description of skills/skill_loader.c: the lines after the
+// title up to a blank line or a "##" header, each read with fgets into 256
+// bytes, newlines turned into spaces, kept to a buffer of size bytes.
+func skillExtractDescription(content str, position i32, size i32) (description str) {
+	description = ""
+	var length i32 = 0
+	var reading bool = true
+	for reading {
+		line, next, found := skillReadLine(content, position, 256)
+		position = next
+		var lineLength i32 = string.ByteLength(line)
+		reading = found && length < size - 1
+		if reading {
+			if string.EqualityByByteValue(line, "\n") || string.ByteIndexOfFirstSubstring(line, "##") == 0 {
+				reading = false
+			}
+		}
+		if reading {
+			if string.EqualityByByteValue(string.SubstringByByteRange(line, lineLength - 1, lineLength), "\n") {
+				line = string.Concatenation(string.SubstringByByteRange(line, 0, lineLength - 1), " ")
+			}
+			var copy i32 = lineLength
+			if copy > size - length - 1 {
+				copy = size - length - 1
+			}
+			description = string.Concatenation(description, string.SubstringByByteRange(line, 0, copy))
+			length = length + copy
+		}
+	}
+	var trimming bool = true
+	for trimming && length > 0 {
+		trimming = string.EqualityByByteValue(string.SubstringByByteRange(description, length - 1, length), " ")
+		if trimming {
+			length--
+		}
+	}
+	description = string.SubstringByByteRange(description, 0, length)
+}
+package main
+
+import "sys/string"
+
+// Port of skill_loader_build_summary of skills/skill_loader.c. The summary
+// is cut at size - 1 bytes; past that the C code writes beyond its buffer,
+// which no test reaches.
+func skillBuildSummary(size i32) (summary str) {
+	summary = ""
+	names, found := dirList()
+	if !found {
+		return
+	}
+	for i := 0; i < len(names); i++ {
+		var name str = names[i]
+		var nameLength i32 = string.ByteLength(name)
+		var full bool = string.ByteLength(summary) >= size - 1
+		var matches bool = !full && string.ByteIndexOfFirstSubstring(name, "skills/") == 0 && nameLength >= 11
+		if matches {
+			matches = string.EqualityByByteValue(string.SubstringByByteRange(name, nameLength - 3, nameLength), ".md")
+		}
+		if matches {
+			var fullPath str = string.Concatenation("/spiffs/", name)
+			content, opened := fileRead(fullPath)
+			firstLine, afterFirst, lineFound := skillReadLine(content, 0, 128)
+			if opened && lineFound {
+				var title str = skillExtractTitle(firstLine, 64)
+				var description str = skillExtractDescription(content, afterFirst, 256)
+				summary = string.Concatenation(summary, joinStrings([]str{"- **", title, "**: ", description, " (read with: read_file ", fullPath, ")\n"}))
+				if string.ByteLength(summary) > size - 1 {
+					summary = string.SubstringByByteRange(summary, 0, size - 1)
+				}
+			}
+		}
+	}
+}
+package main
+
+import "sys/string"
+
+// Port of append_file of agent/context_builder.c.
+func contextAppendFile(prompt str, path str, header str) (extended str) {
+	extended = prompt
+	content, found := fileRead(path)
+	if !found {
+		return
+	}
+	extended = string.Concatenation(extended, joinStrings([]str{"\n## ", header, "\n\n"}))
+	extended = string.Concatenation(extended, content)
+}
+package main
+
+import "sys/string"
+
+// Port of context_build_system_prompt of agent/context_builder.c.
+func contextBuildSystemPrompt() (prompt str) { global gWrapperState, FemtoTarget, FemtoSoulFile, FemtoUserFile
+	var codeToolLines str = ""
+	// string on hot path: ++code-tools searched as text per message; parse it to two bools in wrapperInit
+	if string.ByteIndexOfFirstSubstring(gWrapperState.codeTools, "run_cx") >= 0 {
+		codeToolLines = "- run_cx: Compile and run CX files on SPIFFS and get their output.\n"
+	}
+	if string.ByteIndexOfFirstSubstring(gWrapperState.codeTools, "check") >= 0 {
+		codeToolLines = string.Concatenation(codeToolLines, "- check: Run the task's checks on the files on SPIFFS.\n")
+	}
+	prompt = joinStrings([]str{"# FemtoClaw\n\nYou are FemtoClaw, a personal AI assistant running on an ", FemtoTarget, " device.\nYou communicate through Telegram and WebSocket.\n\nAlways respond in English unless the user explicitly writes in another language.\nBe helpful, accurate, and concise.\n\n## Available Tools\nYou have access to the following tools:\n- web_search: Search the web for current information. Use this when you need up-to-date facts, news, weather, or anything beyond your training data.\n- get_current_time: Get the current date and time with unix epoch. You do NOT have an internal clock — always use this tool when you need to know the time or date. The result includes epoch=<unix_timestamp> which you can use for cron_add at_epoch calculations.\n- read_file: Read a file from SPIFFS (path must start with /spiffs/).\n- write_file: Write/overwrite a file on SPIFFS.\n- edit_file: Find-and-replace edit a file on SPIFFS.\n- list_dir: List files on SPIFFS, optionally filter by prefix.\n- cron_add: Schedule a recurring or one-shot task. The message will trigger an agent turn when the job fires.\n- cron_list: List all scheduled cron jobs.\n- cron_remove: Remove a scheduled cron job by ID.\n- send_message: Send a message immediately to a Telegram chat or WebSocket client. Use this for instant delivery instead of cron_add.\n- gpio_control: Control GPIO pins. Actions: 'set' (pin + level 0/1), 'read' (pin), 'blink' (pin + interval_ms + count), 'sequence' (pins array + interval_ms + count — one LED lit at a time, moving across pins), 'stop' (stop any running animation). count=0 means infinite. Only safe pins are allowed.\n", codeToolLines, "\nWhen using cron_add for Telegram delivery, always set channel='telegram' and a valid numeric chat_id.\nTo schedule at a specific time: call get_current_time first, then compute the target epoch.\nFor one-shot: use schedule_type='at' with at_epoch=target_epoch.\nFor daily recurring: use schedule_type='every', interval_s=86400, and start_at=next_target_epoch.\nExample: for 'daily at 6 AM' when epoch=1740835800 (10 PM), next 6 AM is epoch+28800 → start_at=1740864600, interval_s=86400.\n\nUse tools when needed. Provide your final answer as text after using tools.\n\n## Memory\nYou have persistent memory stored on local flash:\n- Long-term memory: /spiffs/memory/MEMORY.md\n- Daily notes: /spiffs/memory/daily/<yymmdd>.md\n\nIMPORTANT: Actively use memory to remember things across conversations.\n- When you learn something new about the user (name, preferences, habits, context), write it to MEMORY.md.\n- When something noteworthy happens in a conversation, append it to today's daily note.\n- Always read_file MEMORY.md before writing, so you can edit_file to update without losing existing content.\n- Use get_current_time to know today's date before writing daily notes.\n- Keep MEMORY.md concise and organized — summarize, don't dump raw conversation.\n- You should proactively save memory without being asked. If the user tells you their name, preferences, or important facts, persist them immediately.\n\n## Skills\nSkills are specialized instruction files stored in /spiffs/skills/.\nWhen a task matches a skill, read the full skill file for detailed instructions.\nYou can create new skills using write_file to /spiffs/skills/<name>.md.\n"})
+	prompt = contextAppendFile(prompt, FemtoSoulFile, "Personality")
+	prompt = contextAppendFile(prompt, FemtoUserFile, "User Info")
+	memory, memoryFound := memoryReadLongTerm()
+	if memoryFound && string.ByteLength(memory) > 0 {
+		prompt = string.Concatenation(prompt, joinStrings([]str{"\n## Long-term Memory\n\n", memory, "\n"}))
+	}
+	var recent str = memoryReadRecent(3)
+	if string.ByteLength(recent) > 0 {
+		prompt = string.Concatenation(prompt, joinStrings([]str{"\n## Recent Notes\n\n", recent, "\n"}))
+	}
+	var skills str = skillBuildSummary(2048)
+	if string.ByteLength(skills) > 0 {
+		prompt = string.Concatenation(prompt, joinStrings([]str{"\n## Available Skills\n\nAvailable skills (use read_file to load full instructions):\n", skills, "\n"}))
+	}
+}
+package main
+
+// Port of session_path of memory/session_mgr.c.
+func sessionPath(chatId str) (path str) { global FemtoSpiffsSessionDirectory
+	path = joinStrings([]str{FemtoSpiffsSessionDirectory, "/tg_", chatId, ".jsonl"})
+}
+package main
+
+// Port of session_append of memory/session_mgr.c. As in C the clock is read
+// only after the session file opened.
+func sessionAppend(chatId str, role str, content str) (appended bool) {
+	var path str = sessionPath(chatId)
+	appended = fileAppendOpen(path, "clock")
+	if !appended {
+		return
+	}
+	var epoch i32 = dateInt32(clockNow())
+	// JSON outside the LLM path: session log line built as JSON; replace with a fixed record (role id, ts, length, content)
+	var line str = joinStrings([]str{"{\"role\":", jsonEscapeString(role), ",\"content\":", jsonEscapeString(content), ",\"ts\":", i32.str(epoch), "}\n"})
+	appended = fileAppend(path, line)
+}
+package main
+
+import "sys/string"
+
+// Port of session_get_history_json of memory/session_mgr.c. fgets reads the
+// file in pieces of up to 2047 bytes that end after a newline, so a longer
+// line splits. The last maxMessages pieces cJSON_Parse accepts become
+// objects of their role and content, which is what the agent loop gets
+// after it parses the C function's JSON array. That array is cut to the
+// history buffer, and a cut array fails to parse, so C sends no history.
+// C skips a piece it cannot parse, leaves out a role or content that is not
+// a string, and drops a cut history without a word; the port reports each.
+func sessionHistoryMessages(chatId str, maxMessages i32) (messages []str) { global FemtoSessionLineBufferSize, FemtoHistoryBufferSize
+	var path str = sessionPath(chatId)
+	content, found := fileRead(path)
+	if !found {
+		return
+	}
+	var trees []JsonTree
+	var rest str = content
+	var piece i32 = 0
+	for string.ByteLength(rest) > 0 {
+		piece++
+		var take i32 = string.ByteLength(rest)
+		var newline i32 = string.ByteIndexOfFirstSubstring(rest, "\n")
+		if newline >= 0 {
+			take = newline + 1
+		}
+		if take > FemtoSessionLineBufferSize - 1 {
+			take = FemtoSessionLineBufferSize - 1
+			portReport(joinStrings([]str{"session ", path, " piece ", i32.str(piece), ": a line longer than ", i32.str(take), " bytes, fgets splits it"}))
+		}
+		// string on hot path: the session file is cut into substrings per message; read length prefixed records
+		var line str = string.SubstringByByteRange(rest, 0, take)
+		rest = string.SubstringByByteRange(rest, take, string.ByteLength(rest))
+		if string.EqualityByByteValue(string.SubstringByByteRange(line, take - 1, take), "\n") {
+			line = string.SubstringByByteRange(line, 0, take - 1)
+		}
+		if string.ByteLength(line) > 0 {
+			// JSON outside the LLM path: session log parsed back from JSON per message; replace with fixed records read by length
+			var tree JsonTree = jsonParse(line, joinStrings([]str{path, " piece ", i32.str(piece)}))
+			if tree.parsed {
+				trees = append(trees, tree)
+			} else {
+				jsonReport(tree.context, "the piece is skipped, as C skips it")
+			}
+		}
+	}
+	var first i32 = 0
+	if len(trees) > maxMessages {
+		first = len(trees) - maxMessages
+	}
+	var printedSize i32 = 1
+	for i := first; i < len(trees); i++ {
+		var tree JsonTree = trees[i]
+		var role i32 = jsonItem(tree, tree.root, "role")
+		var text i32 = jsonItem(tree, tree.root, "content")
+		var entry str = ""
+		if role >= 0 && text >= 0 {
+			// JSON outside the LLM path: role and content looked up by name and escaped again; keep typed history records
+			roleValue, roleString := jsonMemberString(tree, tree.root, "role", true)
+			textValue, textString := jsonMemberString(tree, tree.root, "content", true)
+			if roleString {
+				entry = string.Concatenation("\"role\":", jsonEscapeString(roleValue))
+			}
+			if textString {
+				if roleString {
+					entry = string.Concatenation(entry, ",")
+				}
+				entry = joinStrings([]str{entry, "\"content\":", jsonEscapeString(textValue)})
+			}
+		} else {
+			jsonReport(tree.context, "no role or no content, C sends {}")
+		}
+		var object str = joinStrings([]str{"{", entry, "}"})
+		messages = append(messages, object)
+		printedSize = printedSize + string.ByteLength(object) + 1
+	}
+	if printedSize > FemtoHistoryBufferSize - 1 {
+		portReport(joinStrings([]str{"session ", path, ": the history of ", i32.str(printedSize), " bytes does not fit the ", i32.str(FemtoHistoryBufferSize), " byte buffer, C sends none"}))
+		var none []str
+		messages = none
+	}
+}
+package main
+
+// Port of femto_tool_t of tools/tool_registry.h, without the execute pointer.
 type ToolDefinition struct {
 	name str
 	description str
@@ -2441,849 +2650,700 @@ type ToolDefinition struct {
 }
 package main
 
-// The built-in tools of builtin_tools.def, in table order.
-func toolDefinitions() (definitions []ToolDefinition) {
-	definitions = append(definitions, ToolDefinition{name: "gpio_write", description: "Set an allowed GPIO HIGH or LOW.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"pin\":{\"type\":\"integer\"},\"state\":{\"type\":\"integer\"}},\"required\":[\"pin\",\"state\"]}"})
-	definitions = append(definitions, ToolDefinition{name: "gpio_read", description: "Read an allowed GPIO.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"pin\":{\"type\":\"integer\"}},\"required\":[\"pin\"]}"})
-	definitions = append(definitions, ToolDefinition{name: "gpio_read_all", description: "Read all allowed GPIO states.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{}}"})
-	definitions = append(definitions, ToolDefinition{name: "delay", description: "Wait in milliseconds.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"milliseconds\":{\"type\":\"integer\"}},\"required\":[\"milliseconds\"]}"})
-	definitions = append(definitions, ToolDefinition{name: "i2c_scan", description: "Scan an I2C bus for devices.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"sda_pin\":{\"type\":\"integer\"},\"scl_pin\":{\"type\":\"integer\"},\"frequency_hz\":{\"type\":\"integer\"}},\"required\":[\"sda_pin\",\"scl_pin\"]}"})
-	definitions = append(definitions, ToolDefinition{name: "i2c_write", description: "Write hex bytes to an I2C address.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"sda_pin\":{\"type\":\"integer\"},\"scl_pin\":{\"type\":\"integer\"},\"address\":{\"type\":\"integer\"},\"data_hex\":{\"type\":\"string\"},\"frequency_hz\":{\"type\":\"integer\"}},\"required\":[\"sda_pin\",\"scl_pin\",\"address\",\"data_hex\"]}"})
-	definitions = append(definitions, ToolDefinition{name: "i2c_read", description: "Read bytes from an I2C address.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"sda_pin\":{\"type\":\"integer\"},\"scl_pin\":{\"type\":\"integer\"},\"address\":{\"type\":\"integer\"},\"read_length\":{\"type\":\"integer\"},\"frequency_hz\":{\"type\":\"integer\"}},\"required\":[\"sda_pin\",\"scl_pin\",\"address\",\"read_length\"]}"})
-	definitions = append(definitions, ToolDefinition{name: "i2c_write_read", description: "Write hex bytes, then read from the same I2C address.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"sda_pin\":{\"type\":\"integer\"},\"scl_pin\":{\"type\":\"integer\"},\"address\":{\"type\":\"integer\"},\"write_hex\":{\"type\":\"string\"},\"read_length\":{\"type\":\"integer\"},\"frequency_hz\":{\"type\":\"integer\"}},\"required\":[\"sda_pin\",\"scl_pin\",\"address\",\"write_hex\",\"read_length\"]}"})
-	definitions = append(definitions, ToolDefinition{name: "dht_read", description: "Read a DHT11 or DHT22 sensor.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"pin\":{\"type\":\"integer\"},\"model\":{\"type\":\"string\",\"enum\":[\"dht11\",\"dht22\"]},\"retries\":{\"type\":\"integer\"}},\"required\":[\"pin\",\"model\"]}"})
-	definitions = append(definitions, ToolDefinition{name: "memory_set", description: "Store a user memory value.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"},\"value\":{\"type\":\"string\"}},\"required\":[\"key\",\"value\"]}"})
-	definitions = append(definitions, ToolDefinition{name: "memory_get", description: "Read a user memory value.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"}},\"required\":[\"key\"]}"})
-	definitions = append(definitions, ToolDefinition{name: "memory_list", description: "List user memory keys.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{}}"})
-	definitions = append(definitions, ToolDefinition{name: "memory_delete", description: "Delete a user memory key.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"}},\"required\":[\"key\"]}"})
-	definitions = append(definitions, ToolDefinition{name: "set_persona", description: "Set the assistant persona when the user explicitly asks.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"persona\":{\"type\":\"string\",\"enum\":[\"neutral\",\"friendly\",\"technical\",\"witty\"]}},\"required\":[\"persona\"]}"})
-	definitions = append(definitions, ToolDefinition{name: "get_persona", description: "Get the current assistant persona.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{}}"})
-	definitions = append(definitions, ToolDefinition{name: "reset_persona", description: "Reset the assistant persona to neutral.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{}}"})
-	definitions = append(definitions, ToolDefinition{name: "cron_set", description: "Create a scheduled task.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"type\":{\"type\":\"string\",\"enum\":[\"periodic\",\"daily\",\"once\"]},\"interval_minutes\":{\"type\":\"integer\"},\"delay_minutes\":{\"type\":\"integer\"},\"hour\":{\"type\":\"integer\"},\"minute\":{\"type\":\"integer\"},\"action\":{\"type\":\"string\"}},\"required\":[\"type\",\"action\"]}"})
-	definitions = append(definitions, ToolDefinition{name: "cron_list", description: "List scheduled tasks.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{}}"})
-	definitions = append(definitions, ToolDefinition{name: "cron_delete", description: "Delete a scheduled task.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}},\"required\":[\"id\"]}"})
-	definitions = append(definitions, ToolDefinition{name: "get_time", description: "Get local device time.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{}}"})
-	definitions = append(definitions, ToolDefinition{name: "set_timezone", description: "Set the device timezone.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"timezone\":{\"type\":\"string\"}},\"required\":[\"timezone\"]}"})
-	definitions = append(definitions, ToolDefinition{name: "get_timezone", description: "Get the device timezone.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{}}"})
-	definitions = append(definitions, ToolDefinition{name: "get_version", description: "Get firmware version.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{}}"})
-	definitions = append(definitions, ToolDefinition{name: "get_health", description: "Get device health.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{}}"})
-	definitions = append(definitions, ToolDefinition{name: "get_diagnostics", description: "Get runtime diagnostics.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"scope\":{\"type\":\"string\",\"enum\":[\"quick\",\"runtime\",\"memory\",\"rates\",\"time\",\"all\"]},\"verbose\":{\"type\":\"boolean\"}}}"})
-	definitions = append(definitions, ToolDefinition{name: "create_tool", description: "Create a user tool.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"description\":{\"type\":\"string\"},\"action\":{\"type\":\"string\"}},\"required\":[\"name\",\"description\",\"action\"]}"})
-	definitions = append(definitions, ToolDefinition{name: "list_user_tools", description: "List user-created tools.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{}}"})
-	definitions = append(definitions, ToolDefinition{name: "delete_user_tool", description: "Delete a user-created tool.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}},\"required\":[\"name\"]}"})
+import "sys/string"
+
+// The tools registered by tool_registry_init of tools/tool_registry.c, in
+// registration order. get_current_time, read_file, write_file, edit_file,
+// list_dir and send_message are ported; the others answer that they are not
+// available in the host build.
+// run_cx and check, the code tools, come last when ++code-tools names them.
+func toolDefinitions() (definitions []ToolDefinition) { global gWrapperState
+	definitions = append(definitions, ToolDefinition{name: "web_search", description: "Search the web for current information. Use this when you need up-to-date facts, news, weather, or anything beyond your training data.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\",\"description\":\"The search query\"}},\"required\":[\"query\"]}"})
+	definitions = append(definitions, ToolDefinition{name: "get_current_time", description: "Get the current date and time. Also sets the system clock. Call this when you need to know what time or date it is.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{},\"required\":[]}"})
+	definitions = append(definitions, ToolDefinition{name: "read_file", description: "Read a file from SPIFFS storage. Path must start with /spiffs/.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Absolute path starting with /spiffs/\"}},\"required\":[\"path\"]}"})
+	definitions = append(definitions, ToolDefinition{name: "write_file", description: "Write or overwrite a file on SPIFFS storage. Path must start with /spiffs/.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Absolute path starting with /spiffs/\"},\"content\":{\"type\":\"string\",\"description\":\"File content to write\"}},\"required\":[\"path\",\"content\"]}"})
+	definitions = append(definitions, ToolDefinition{name: "edit_file", description: "Find and replace text in a file on SPIFFS. Replaces first occurrence of old_string with new_string.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Absolute path starting with /spiffs/\"},\"old_string\":{\"type\":\"string\",\"description\":\"Text to find\"},\"new_string\":{\"type\":\"string\",\"description\":\"Replacement text\"}},\"required\":[\"path\",\"old_string\",\"new_string\"]}"})
+	definitions = append(definitions, ToolDefinition{name: "list_dir", description: "List files on SPIFFS storage, optionally filtered by path prefix.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"prefix\":{\"type\":\"string\",\"description\":\"Optional path prefix filter, e.g. /spiffs/memory/\"}},\"required\":[]}"})
+	definitions = append(definitions, ToolDefinition{name: "cron_add", description: "Schedule a recurring or one-shot task. The message will trigger an agent turn when the job fires.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\",\"description\":\"Short name for the job\"},\"schedule_type\":{\"type\":\"string\",\"description\":\"'every' for recurring interval or 'at' for one-shot at a unix timestamp\"},\"interval_s\":{\"type\":\"integer\",\"description\":\"Interval in seconds (required for 'every')\"},\"start_at\":{\"type\":\"integer\",\"description\":\"Unix epoch to anchor the first run (optional, for 'every'). E.g. for 'daily at 6 AM', set start_at to the next 6 AM epoch and interval_s to 86400\"},\"at_epoch\":{\"type\":\"integer\",\"description\":\"Unix timestamp to fire at (required for 'at')\"},\"message\":{\"type\":\"string\",\"description\":\"Message to inject when the job fires, triggering an agent turn\"},\"channel\":{\"type\":\"string\",\"description\":\"Optional reply channel (e.g. 'telegram'). If omitted, current turn channel is used when available\"},\"chat_id\":{\"type\":\"string\",\"description\":\"Optional reply chat_id. Required when channel='telegram'. If omitted during a Telegram turn, current chat_id is used\"}},\"required\":[\"name\",\"schedule_type\",\"message\"]}"})
+	definitions = append(definitions, ToolDefinition{name: "cron_list", description: "List all scheduled cron jobs with their status, schedule, and IDs.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{},\"required\":[]}"})
+	definitions = append(definitions, ToolDefinition{name: "cron_remove", description: "Remove a scheduled cron job by its ID.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"job_id\":{\"type\":\"string\",\"description\":\"The 8-character job ID to remove\"}},\"required\":[\"job_id\"]}"})
+	definitions = append(definitions, ToolDefinition{name: "send_message", description: "Send a message immediately to a user via Telegram or WebSocket. Use this to proactively send messages, greetings, notifications, or replies to a specific chat. Do NOT use cron_add for immediate messages — use this tool instead.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"chat_id\":{\"type\":\"string\",\"description\":\"The recipient chat ID (Telegram chat_id or WebSocket client ID)\"},\"message\":{\"type\":\"string\",\"description\":\"The message text to send\"},\"channel\":{\"type\":\"string\",\"description\":\"Delivery channel: 'telegram' or 'websocket'. Defaults to 'telegram' if omitted\"}},\"required\":[\"chat_id\",\"message\"]}"})
+	definitions = append(definitions, ToolDefinition{name: "gpio_control", description: "Control GPIO pins. Actions: 'set' (pin HIGH/LOW), 'read' (read level), 'blink' (blink a single pin), 'sequence' (chase pattern across multiple pins, one lit at a time), 'stop' (stop any running blink/sequence). Only safe pins are allowed.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\",\"description\":\"'set','read','blink','sequence', or 'stop'\"},\"pin\":{\"type\":\"integer\",\"description\":\"GPIO pin number (for set/read/blink)\"},\"pins\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"},\"description\":\"Array of GPIO pins (for sequence)\"},\"level\":{\"type\":\"integer\",\"description\":\"0 or 1 (required for set)\"},\"interval_ms\":{\"type\":\"integer\",\"description\":\"Interval in ms for blink/sequence (default 500 blink, 200 sequence)\"},\"count\":{\"type\":\"integer\",\"description\":\"Number of cycles (0=infinite, default 0)\"}},\"required\":[\"action\"]}"})
+	// string on hot path: ++code-tools searched as text on every call; parse it to two bools in wrapperInit
+	if string.ByteIndexOfFirstSubstring(gWrapperState.codeTools, "run_cx") >= 0 {
+		definitions = append(definitions, ToolDefinition{name: "run_cx", description: "Compile and run CX files with cx and return the exit code, standard output and standard error. The program runs in a copy of /spiffs, so files it writes are discarded.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"files\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"CX files to run together, each a path starting with /spiffs/\"},\"args\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Optional arguments for the program\"}},\"required\":[\"files\"]}"})
+	}
+	if string.ByteIndexOfFirstSubstring(gWrapperState.codeTools, "check") >= 0 {
+		definitions = append(definitions, ToolDefinition{name: "check", description: "Run the checks of the task on the files in /spiffs and return PASS or FAIL for each, with the difference when a program prints the wrong text.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{},\"required\":[]}"})
+	}
 }
 package main
 
 import "sys/string"
 
-// Port of build_anthropic_request of json_util.c, printed as
-// cJSON_PrintUnformatted prints it. The user message is already in the
-// history. The user tools of the host mock follow the built-in tools. A tool_use input that cJSON_Parse
-// rejects, because history_add cut it, is sent as {}.
-func jsonBuildRequest(systemPrompt str, history []ConversationMessage, tools []ToolDefinition) (request str) { global ZclawModel, ZclawMaxTokens, gAgentState
-	request = joinStrings([]str{"{\"model\":", jsonEscapeString(ZclawModel), ",\"max_tokens\":", i32.str(ZclawMaxTokens), ",\"system\":", jsonEscapeString(systemPrompt), ",\"messages\":["})
-	var written i32 = 0
-	for i := 0; i < len(history); i++ {
-		var message ConversationMessage = history[i]
-		var text str = ""
-		if message.toolUse {
-			var input str = "{}"
-			// JSON outside the LLM path: stored tool input parsed and printed again every round; store it typed, or printed once
-			var stored JsonTree = jsonParse(message.content, "history tool input")
-			if stored.parsed {
-				input = jsonPrint(stored, stored.root, false)
-			} else {
-				jsonReport(stored.context, "C sends {} for an input history_add cut")
-			}
-			text = joinStrings([]str{"{\"role\":", jsonEscapeString(message.role), ",\"content\":[{\"type\":\"tool_use\",\"id\":", jsonEscapeString(message.toolId), ",\"name\":", jsonEscapeString(message.toolName), ",\"input\":", input, "}]}"})
-		} else if message.toolResult {
-			if historyHasPriorToolUse(history, i, message.toolId) {
-				text = joinStrings([]str{"{\"role\":", jsonEscapeString(message.role), ",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":", jsonEscapeString(message.toolId), ",\"content\":", jsonEscapeString(message.content), "}]}"})
-			}
-		} else {
-			text = joinStrings([]str{"{\"role\":", jsonEscapeString(message.role), ",\"content\":", jsonEscapeString(message.content), "}"})
-		}
-		if string.ByteLength(text) > 0 {
-			if written > 0 {
-				request = string.Concatenation(request, ",")
-			}
-			// string on hot path: the request grows by concatenation, copying it per message; write into one preallocated buffer
-			request = string.Concatenation(request, text)
-			written++
-		}
-	}
-	request = string.Concatenation(request, "],\"tools\":[")
-	for i := 0; i < len(tools); i++ {
+// Port of build_tools_json of tools/tool_registry.c. Each schema literal is
+// already compact, so cJSON prints it back unchanged.
+func toolsJson(definitions []ToolDefinition) (json str) {
+	json = "["
+	for i := 0; i < len(definitions); i++ {
 		if i > 0 {
-			request = string.Concatenation(request, ",")
+			json = string.Concatenation(json, ",")
 		}
-		// string on hot path: all 28 tool schemas are escaped and joined again every round; print the tools text once at start
-		request = string.Concatenation(request, joinStrings([]str{"{\"name\":", jsonEscapeString(tools[i].name), ",\"description\":", jsonEscapeString(tools[i].description), ",\"input_schema\":", tools[i].inputSchemaJson, "}"}))
+		json = string.Concatenation(json, joinStrings([]str{"{\"name\":", jsonEscapeString(definitions[i].name), ",\"description\":", jsonEscapeString(definitions[i].description), ",\"input_schema\":", definitions[i].inputSchemaJson, "}"}))
 	}
-	for i := 0; i < len(gAgentState.userToolNames); i++ {
-		request = string.Concatenation(request, joinStrings([]str{",{\"name\":", jsonEscapeString(gAgentState.userToolNames[i]), ",\"description\":", jsonEscapeString(gAgentState.userToolDescriptions[i]), ",\"input_schema\":{\"type\":\"object\",\"properties\":{}}}"}))
-	}
-	request = string.Concatenation(request, "]}")
-}
-package main
-
-// The outputs of json_parse_response of json_util.c. toolInput is the
-// printed input of the tool_use block, or "" where the C code holds NULL.
-// tree is the parsed reply and toolInputNode the node of that input, which
-// the tool reads as C hands it the cJSON item, or -1.
-type ParsedResponse struct {
-	parsed bool
-	text str
-	toolName str
-	toolId str
-	toolInput str
-	// JSON outside the LLM path: the reply tree is handed to the tools as their argument store; decode typed arguments instead
-	tree JsonTree
-	toolInputNode i32
+	json = string.Concatenation(json, "]")
 }
 package main
 
 import "sys/string"
 
-// Port of json_parse_response and parse_anthropic_response of json_util.c.
-// A reply cJSON_Parse rejects is not parsed. The last text block and the
-// last tool_use block win, as each overwrites the output buffers. Text,
-// name and id are cut to their C buffers. What C passes over without a
-// word, a block without a string type and an error without a message, is
-// reported.
-func jsonParseResponse(response str) (result ParsedResponse) { global ZclawMaxMessageLength, ZclawToolNameLength, ZclawToolIdLength, JsonKindArray
-	result.parsed = false
-	result.text = ""
-	result.toolName = ""
-	result.toolId = ""
-	result.toolInput = ""
-	result.toolInputNode = -1
+// message_bus_push_outbound as the host harness implements it: every
+// outbound message is printed, and the printed text is the agent's output.
+// One-shot mode keeps them for the transcript and the last one as the report.
+func messageBusPushOutbound(channel str, chatId str, content str) { global gWrapperState
+	var header str = joinStrings([]str{"--- outbound channel=", channel, " chat_id=", chatId, " bytes=", i32.str(string.ByteLength(content))})
+	if gWrapperState.oneShot {
+		gWrapperState.transcriptText = joinStrings([]str{gWrapperState.transcriptText, header, "\n", content, "\n"})
+		gWrapperState.oneShotReport = content
+		// string on hot path: error state found by comparing the reply text; have the caller pass a failed flag
+		gWrapperState.oneShotFailed = string.EqualityByByteValue(content, "Sorry, I encountered an error.")
+		return
+	}
+	string.PrintLine(header)
+	string.PrintLine(content)
+}
+package main
+
+import "sys/string"
+
+// Port of validate_path of tools/tool_files.c.
+func toolValidatePath(path str) (valid bool) {
+	valid = string.ByteIndexOfFirstSubstring(path, "/spiffs/") == 0 && string.ByteIndexOfFirstSubstring(path, "..") < 0
+}
+package main
+
+import "sys/string"
+
+// Port of tool_read_file_execute of tools/tool_files.c. The input is JSON the
+// reply parser already accepted, so cJSON_Parse cannot fail; input that is
+// not an object has no path, as cJSON_GetObjectItem finds none.
+func toolReadFile(inputJson str) (output str) {
+	// JSON outside the LLM path: tool argument decoding; replace with a typed record (path)
+	var input JsonTree = jsonParse(inputJson, "read_file input")
+	if !input.parsed {
+		output = "Error: invalid JSON input"
+		return
+	}
+	path, pathFound := jsonMemberString(input, input.root, "path", true)
+	if !pathFound || !toolValidatePath(path) {
+		output = "Error: path must start with /spiffs/ and must not contain '..'"
+		return
+	}
+	content, found := fileRead(path)
+	if !found {
+		output = joinStrings([]str{"Error: file not found: ", path})
+		return
+	}
+	output = content
+}
+package main
+
+import "sys/string"
+
+// Port of tool_write_file_execute of tools/tool_files.c.
+func toolWriteFile(inputJson str) (output str) {
+	// JSON outside the LLM path: tool argument decoding; replace with a typed record (path, content)
+	var input JsonTree = jsonParse(inputJson, "write_file input")
+	if !input.parsed {
+		output = "Error: invalid JSON input"
+		return
+	}
+	path, pathFound := jsonMemberString(input, input.root, "path", true)
+	content, contentFound := jsonMemberString(input, input.root, "content", true)
+	if !pathFound || !toolValidatePath(path) {
+		output = "Error: path must start with /spiffs/ and must not contain '..'"
+		return
+	}
+	if !contentFound {
+		output = "Error: missing 'content' field"
+		return
+	}
+	if !fileWrite(path, content) {
+		output = joinStrings([]str{"Error: cannot open file for writing: ", path})
+		return
+	}
+	output = joinStrings([]str{"OK: wrote ", i32.str(string.ByteLength(content)), " bytes to ", path})
+}
+package main
+
+import "sys/string"
+
+// Port of tool_edit_file_execute of tools/tool_files.c: replace the first
+// occurrence of old_string, as strstr finds it, and write the file back.
+func toolEditFile(inputJson str) (output str) { global ToolFilesMaxFileSize
+	// JSON outside the LLM path: tool argument decoding; replace with a typed record (path, old, new)
+	var input JsonTree = jsonParse(inputJson, "edit_file input")
+	if !input.parsed {
+		output = "Error: invalid JSON input"
+		return
+	}
+	path, pathFound := jsonMemberString(input, input.root, "path", true)
+	oldText, oldFound := jsonMemberString(input, input.root, "old_string", true)
+	newText, newFound := jsonMemberString(input, input.root, "new_string", true)
+	if !pathFound || !toolValidatePath(path) {
+		output = "Error: path must start with /spiffs/ and must not contain '..'"
+		return
+	}
+	if !oldFound || !newFound {
+		output = "Error: missing 'old_string' or 'new_string' field"
+		return
+	}
+	content, found := fileRead(path)
+	if !found {
+		output = joinStrings([]str{"Error: file not found: ", path})
+		return
+	}
+	var size i32 = string.ByteLength(content)
+	if size <= 0 || size > ToolFilesMaxFileSize {
+		output = joinStrings([]str{"Error: file too large or empty (", i32.str(size), " bytes)"})
+		return
+	}
+	var position i32 = string.ByteIndexOfFirstSubstring(content, oldText)
+	if position < 0 {
+		output = joinStrings([]str{"Error: old_string not found in ", path})
+		return
+	}
+	var oldLength i32 = string.ByteLength(oldText)
+	var edited str = joinStrings([]str{string.SubstringByByteRange(content, 0, position), newText, string.SubstringByByteRange(content, position + oldLength, size)})
+	if !fileWrite(path, edited) {
+		output = joinStrings([]str{"Error: cannot open file for writing: ", path})
+		return
+	}
+	output = joinStrings([]str{"OK: edited ", path, " (replaced ", i32.str(oldLength), " bytes with ", i32.str(string.ByteLength(newText)), " bytes)"})
+}
+package main
+
+import "sys/string"
+
+// Port of tool_list_dir_execute of tools/tool_files.c. The C buffer limit on
+// the listing is not ported.
+func toolListDir(inputJson str) (output str) {
+	// JSON outside the LLM path: tool argument decoding; replace with a typed record (prefix, present flag)
+	var input JsonTree = jsonParse(inputJson, "list_dir input")
+	prefix, prefixFound := jsonMemberString(input, input.root, "prefix", false)
+	names, found := dirList()
+	if !found {
+		output = "Error: cannot open /spiffs directory"
+		return
+	}
+	output = ""
+	var count i32 = 0
+	for i := 0; i < len(names); i++ {
+		var fullPath str = string.Concatenation("/spiffs/", names[i])
+		if !prefixFound || string.ByteIndexOfFirstSubstring(fullPath, prefix) == 0 {
+			output = joinStrings([]str{output, fullPath, "\n"})
+			count++
+		}
+	}
+	if count == 0 {
+		output = "(no files found)"
+	}
+}
+package main
+
+import "sys/string"
+
+// Port of tool_send_message_execute of tools/tool_send_message.c. The
+// channel and chat id are cut to the char arrays of femto_msg_t.
+func toolSendMessage(inputJson str) (output str) { global FemtoChannelTelegram, FemtoMessageChannelLength, FemtoMessageChatIdLength
+	// JSON outside the LLM path: tool argument decoding; replace with a typed record (chat id, message, channel id)
+	var input JsonTree = jsonParse(inputJson, "send_message input")
+	if !input.parsed {
+		output = "Error: invalid JSON input"
+		return
+	}
+	chatId, chatIdFound := jsonMemberString(input, input.root, "chat_id", true)
+	message, messageFound := jsonMemberString(input, input.root, "message", true)
+	channel, channelFound := jsonMemberString(input, input.root, "channel", false)
+	if !chatIdFound || string.ByteLength(chatId) == 0 {
+		output = "Error: missing or empty 'chat_id'"
+		return
+	}
+	if !messageFound || string.ByteLength(message) == 0 {
+		output = "Error: missing or empty 'message'"
+		return
+	}
+	if !channelFound {
+		channel = FemtoChannelTelegram
+	}
+	if string.ByteLength(channel) > FemtoMessageChannelLength - 1 {
+		channel = string.SubstringByByteRange(channel, 0, FemtoMessageChannelLength - 1)
+	}
+	if string.ByteLength(chatId) > FemtoMessageChatIdLength - 1 {
+		chatId = string.SubstringByByteRange(chatId, 0, FemtoMessageChatIdLength - 1)
+	}
+	messageBusPushOutbound(channel, chatId, message)
+	output = joinStrings([]str{"OK: Message queued for delivery to ", channel, ":", chatId})
+}
+package main
+
+// Port of tool_get_time_execute of tools/tool_get_time.c, the branch for a
+// clock that is already set, with the time as yymmdd hhmmss. The HTTP Date
+// header fallback is not ported.
+func toolGetTime(inputJson str) (output str) {
+	var now i32 = dateInt32(clockNow())
+	if now > 1700000000 {
+		output = joinStrings([]str{dateFormatTimestamp(now), " | epoch=", i32.str(now)})
+		return
+	}
+	output = "Error: failed to fetch time (clock not set, HTTP fallback not ported)"
+}
+package main
+
+import "sys/compiler"
+import "sys/cxir"
+import "sys/os"
+import "sys/string"
+
+// liveToolRun runs the code tools in the app, which cannot start the
+// backendstore tool command of the PC. run_cx compiles the files with the
+// compiler library and runs the image on the vm. skycoin-cx cannot capture
+// what an image run prints, so the program's output goes to the terminal
+// and the result says so. check needs the task's checks, which the phone
+// does not have.
+func liveToolRun(name str, inputJson str) (output str) { global JsonKindArray, JsonKindString
+	if !string.EqualityByByteValue(name, "run_cx") {
+		output = joinStrings([]str{"Error: tool '", name, "' is not available on the phone, which has no task checks"})
+		return
+	}
+	var tree JsonTree = jsonParse(inputJson, "run_cx input")
+	var files i32 = -1
+	if tree.parsed {
+		files = jsonItem(tree, tree.root, "files")
+	}
+	if files < 0 || tree.nodes[files].kind != JsonKindArray || tree.nodes[files].child < 0 {
+		output = "Error: run_cx needs at least one file in files"
+		return
+	}
+	var sourceArray [65536]ui8
+	var nameArray [256]ui8
+	var file i32 = tree.nodes[files].child
+	for file >= 0 {
+		var path str = tree.nodes[file].text
+		var found bool = false
+		var source str = ""
+		if tree.nodes[file].kind == JsonKindString && string.ByteIndexOfFirstSubstring(path, "/spiffs/") == 0 {
+			source, found = os.ReadAllText(liveFilePath(path))
+		}
+		var sourceBytes []ui8 = string.BytesOfString(source)
+		var nameBytes []ui8 = string.BytesOfString(path)
+		if !found || len(sourceBytes) > 65535 || len(nameBytes) > 255 {
+			output = joinStrings([]str{"Error: ", path, " does not exist below /spiffs/ or is longer than 65535 bytes"})
+			return
+		}
+		for i := 0; i < len(sourceBytes); i++ {
+			sourceArray[i] = sourceBytes[i]
+		}
+		for n := 0; n < len(nameBytes); n++ {
+			nameArray[n] = nameBytes[n]
+		}
+		var ordinal i32 = compiler.CxCompilerSourceFileAppend(cxir.CxStringPoolTextAppend(nameArray, len(nameBytes)), sourceArray, len(sourceBytes))
+		file = tree.nodes[file].next
+	}
+	var image i64 = compiler.CxCompilerProgramCompile()
+	var errors i32 = compiler.CxCompilerErrorCountGet()
+	if image <= 0L || errors > 0 {
+		output = "exit code 1\nstdout:\n\nstderr:\n"
+		var message [1024]ui8
+		for e := 0; e < errors; e++ {
+			var length i32 = compiler.CxCompilerErrorMessageRead(e, message)
+			var text str = ""
+			if length > 0 {
+				var textBytes []ui8
+				for b := 0; b < length; b++ {
+					textBytes = append(textBytes, message[b])
+				}
+				text = string.StringOfBytes(textBytes)
+			}
+			output = joinStrings([]str{output, "error: line ", i32.str(compiler.CxCompilerErrorSourceLineGet(e)), ": ", text, "\n"})
+		}
+		return
+	}
+	var code i32 = cxir.CxProgramImageRun(image)
+	var released i32 = cxir.CxProgramImageRelease(image)
+	output = joinStrings([]str{"exit code ", i32.str(code), "\nstdout:\nnot available on the phone, the program printed to the terminal\nstderr:\n"})
+}
+package main
+
+import "sys/string"
+
+// toolRun is the wrapper of the code tools run_cx and check. A recording
+// keeps each output as a tool-run record, and a replay takes it from there
+// and runs nothing. The C reference reads the same records.
+func toolRun(name str, inputJson str) (output str) { global gWrapperState, WrapperModeReplay, WrapperModeRecord
+	if gWrapperState.mode == WrapperModeReplay {
+		var fields []str = tapeNext("tool-run", 4)
+		// JSON outside the LLM path: (replay) tool-run record keyed by tool name and JSON input text; key it by tool id and typed arguments
+		if !string.EqualityByByteValue(fields[1], name) || !string.EqualityByByteValue(fields[2], inputJson) {
+			fatalStop(joinStrings([]str{"tool-run of ", name, " ", inputJson, ", the tape has ", fields[1], " ", fields[2]}))
+		}
+		output = fields[3]
+		return
+	}
+	output = liveToolRun(name, inputJson)
+	if gWrapperState.mode == WrapperModeRecord {
+		tapeRecord([]str{"tool-run", name, inputJson, output})
+	}
+}
+package main
+
+// The output of a registered tool that the port does not implement. The host
+// harness of the reference links stubs that print the same text.
+func toolUnavailable(name str) (output str) {
+	output = joinStrings([]str{"Error: tool '", name, "' is not available in the host build"})
+}
+package main
+
+import "sys/string"
+
+// Port of tool_registry_execute of tools/tool_registry.c.
+func toolRegistryExecute(name str, inputJson str) (output str) {
+	// string on hot path: the tool table is rebuilt for every tool call; build it once at start
+	var definitions []ToolDefinition = toolDefinitions()
+	for i := 0; i < len(definitions); i++ {
+		// string on hot path: tool dispatch by name, a table scan then a compare chain; use a tool id (enum)
+		// resolved once when the reply is decoded
+		if string.EqualityByByteValue(definitions[i].name, name) {
+			if string.EqualityByByteValue(name, "get_current_time") {
+				output = toolGetTime(inputJson)
+			} else if string.EqualityByByteValue(name, "read_file") {
+				output = toolReadFile(inputJson)
+			} else if string.EqualityByByteValue(name, "write_file") {
+				output = toolWriteFile(inputJson)
+			} else if string.EqualityByByteValue(name, "edit_file") {
+				output = toolEditFile(inputJson)
+			} else if string.EqualityByByteValue(name, "list_dir") {
+				output = toolListDir(inputJson)
+			} else if string.EqualityByByteValue(name, "send_message") {
+				output = toolSendMessage(inputJson)
+			} else if string.EqualityByByteValue(name, "run_cx") || string.EqualityByByteValue(name, "check") {
+				output = toolRun(name, inputJson)
+			} else {
+				output = toolUnavailable(name)
+			}
+			return
+		}
+	}
+	output = joinStrings([]str{"Error: unknown tool '", name, "'"})
+}
+package main
+
+// Port of llm_tool_call_t of llm/llm_proxy.h. inputJson is "" when the
+// reply had no input, where the C code holds NULL.
+type ToolCall struct {
+	id str
+	name str
+	// JSON outside the LLM path: tool arguments kept as JSON text; replace with a typed argument record per tool
+	inputJson str
+}
+package main
+
+// Port of llm_response_t of llm/llm_proxy.h. succeeded stands for the
+// esp_err_t of llm_chat_tools being ESP_OK.
+type LlmReply struct {
+	succeeded bool
+	text str
+	calls []ToolCall
+	toolUse bool
+}
+package main
+
+import "sys/string"
+
+// llmToolCallFit cuts the id or name of a tool call to a char array of
+// size bytes, as strncpy into llm_tool_call_t does. C cuts without a word;
+// the port reports it.
+func llmToolCallFit(value str, size i32, part str) (fitted str) {
+	fitted = value
+	if string.ByteLength(value) > size - 1 {
+		portReport(joinStrings([]str{"llm_proxy: a tool call ", part, " of ", i32.str(string.ByteLength(value)), " bytes cut to ", i32.str(size - 1), ", as llm_tool_call_t holds it"}))
+		fitted = string.SubstringByByteRange(value, 0, size - 1)
+	}
+}
+package main
+
+import "sys/string"
+
+// Port of llm_api_url of llm/llm_proxy.c for the anthropic provider with a
+// custom base URL, which here is the ++backend URL.
+func llmApiUrl() (url str) { global gWrapperState, FemtoApiPath
+	var base str = gWrapperState.backendUrl
+	var length i32 = string.ByteLength(base)
+	if length > 0 && string.EqualityByByteValue(string.SubstringByByteRange(base, length - 1, length), "/") {
+		base = string.SubstringByByteRange(base, 0, length - 1)
+	}
+	url = string.Concatenation(base, FemtoApiPath)
+}
+package main
+
+import "sys/string"
+
+// The request body that llm_chat_tools of llm/llm_proxy.c builds and prints
+// with cJSON_PrintUnformatted for the anthropic provider.
+func llmRequestBody(systemPrompt str, messages []str, toolsJsonText str) (body str) { global FemtoModel, FemtoMaxTokens
+	// string on hot path: the system prompt is escaped again every round; escape it once per message and keep it
+	body = joinStrings([]str{"{\"model\":", jsonEscapeString(FemtoModel), ",\"max_tokens\":", i32.str(FemtoMaxTokens), ",\"system\":", jsonEscapeString(systemPrompt), ",\"messages\":["})
+	for i := 0; i < len(messages); i++ {
+		if i > 0 {
+			body = string.Concatenation(body, ",")
+		}
+		// string on hot path: the body grows by concatenation, copying it per message; write into one preallocated buffer
+		body = string.Concatenation(body, messages[i])
+	}
+	body = string.Concatenation(body, "]")
+	if string.ByteLength(toolsJsonText) > 0 {
+		body = string.Concatenation(body, string.Concatenation(",\"tools\":", toolsJsonText))
+	}
+	body = string.Concatenation(body, "}")
+}
+package main
+
+import "sys/string"
+
+// The anthropic branch of the response parsing in llm_chat_tools of
+// llm/llm_proxy.c: cJSON_Parse, then stop_reason, the text blocks joined,
+// and the tool_use blocks. A reply cJSON_Parse rejects fails the call. The
+// id and name are cut to the char arrays of llm_tool_call_t.
+// What C passes over without a word, a reply without content, a block
+// without a string type and a tool_use past the call limit, is reported.
+func llmParseReply(response str) (reply LlmReply) { global FemtoMaxToolCalls, FemtoToolCallIdLength, FemtoToolCallNameLength, JsonKindArray
+	reply.succeeded = false
+	reply.toolUse = false
+	reply.text = ""
 	var tree JsonTree = jsonParse(response, "model reply")
-	result.tree = tree
 	if !tree.parsed {
 		return
 	}
-	var errorNode i32 = jsonItem(tree, tree.root, "error")
-	if errorNode >= 0 {
-		message, messageFound := jsonMemberString(tree, errorNode, "message", true)
-		result.text = "API Error (unknown)"
-		if messageFound {
-			result.text = truncateBytes(string.Concatenation("API Error: ", message), ZclawMaxMessageLength - 1)
-		}
-		result.parsed = true
-		return
+	reply.succeeded = true
+	stopReason, stopFound := jsonMemberString(tree, tree.root, "stop_reason", true)
+	if stopFound {
+		// string on hot path: stop reason and block types compared as text; decode them to kind enums in the JSON layer
+		reply.toolUse = string.EqualityByByteValue(stopReason, "tool_use")
 	}
 	var content i32 = jsonItem(tree, tree.root, "content")
 	if content < 0 || tree.nodes[content].kind != JsonKindArray {
-		jsonReport(tree.context, "no content array, zclaw answers that it cannot parse the reply")
+		jsonReport(tree.context, "no content array, the reply has no text and no tool call")
 		return
 	}
 	var block i32 = tree.nodes[content].child
 	for block >= 0 {
 		blockType, typeFound := jsonMemberString(tree, block, "type", true)
-		// string on hot path: block types compared as text; decode them to kind enums in the JSON layer
 		if typeFound && string.EqualityByByteValue(blockType, "text") {
 			text, textFound := jsonMemberString(tree, block, "text", true)
 			if textFound {
-				result.text = truncateBytes(text, ZclawMaxMessageLength - 1)
-			}
-		} else if typeFound && string.EqualityByByteValue(blockType, "tool_use") {
-			name, nameFound := jsonMemberString(tree, block, "name", true)
-			if nameFound {
-				result.toolName = truncateBytes(name, ZclawToolNameLength - 1)
-			}
-			id, idFound := jsonMemberString(tree, block, "id", true)
-			if idFound {
-				result.toolId = truncateBytes(id, ZclawToolIdLength - 1)
-			}
-			var input i32 = jsonItem(tree, block, "input")
-			if input >= 0 {
-				// JSON outside the LLM path: tool input printed to JSON text for the history; keep a typed argument record
-				result.toolInput = jsonPrint(tree, input, false)
-				result.toolInputNode = input
+				reply.text = string.Concatenation(reply.text, text)
 			}
 		}
 		block = tree.nodes[block].next
 	}
-	result.parsed = true
-}
-package main
-
-import "sys/string"
-
-// Port of llm_request of llm.c for the anthropic backend, the part after
-// the HTTP exchange: a status other than 200 fails, and a response that
-// does not fit the response buffer fails as truncated.
-func llmRequest(request str) (succeeded bool, response str) { global ZclawApiUrl, ZclawResponseBufferSize
-	status, reply := netPost(ZclawApiUrl, request)
-	response = truncateBytes(reply, ZclawResponseBufferSize - 1)
-	succeeded = status == 200 && string.ByteLength(reply) <= ZclawResponseBufferSize - 1
-}
-package main
-
-import "sys/string"
-
-// Port of tools_validate_string_input of tools_common.c. It returns "" for
-// valid input, else the error. C compares a plain char with 0x20, and char
-// is signed on the x86 host the harness runs on, so every byte from 0x80 up
-// is an invalid character there, as it is here.
-func toolsValidateStringInput(s str, maxLength i32) (problem str) {
-	problem = ""
-	var count i32 = string.ByteLength(s)
-	if count > maxLength {
-		problem = joinStrings([]str{"Error: string too long (max ", i32.str(maxLength), " chars)"})
-		return
-	}
-	for i := 0; i < count; i++ {
-		// string on hot path: a one byte string per input byte; read the bytes from string.BytesOfString
-		var code i32 = byteValue(string.SubstringByByteRange(s, i, i + 1))
-		if (code < 32 || code >= 128) && code != 10 && code != 9 && code != 13 {
-			problem = "Error: invalid character in input"
-			return
-		}
-	}
-}
-package main
-
-import "sys/string"
-
-// Port of tools_validate_nvs_key and tools_validate_user_memory_key of
-// tools_common.c. It returns "" for a valid key, else the error.
-func toolsValidateNvsKey(key str) (problem str) { global ZclawNvsMaxKeyLength, ZclawUserMemoryKeyPrefix
-	problem = ""
-	var count i32 = string.ByteLength(key)
-	if count == 0 {
-		problem = "Error: empty key"
-		return
-	}
-	if count > ZclawNvsMaxKeyLength {
-		problem = joinStrings([]str{"Error: key max ", i32.str(ZclawNvsMaxKeyLength), " chars"})
-		return
-	}
-	for i := 0; i < count; i++ {
-		var code i32 = byteValue(string.SubstringByByteRange(key, i, i + 1))
-		if !((code >= 97 && code <= 122) || (code >= 65 && code <= 90) || (code >= 48 && code <= 57) || code == 95) {
-			problem = "Error: key must be alphanumeric/underscore"
-			return
-		}
-	}
-	if string.ByteIndexOfFirstSubstring(key, ZclawUserMemoryKeyPrefix) != 0 {
-		problem = joinStrings([]str{"Error: key must start with '", ZclawUserMemoryKeyPrefix, "' (user memory only)"})
-	}
-}
-package main
-
-import "sys/string"
-
-// Port of memory_keys_is_sensitive of memory_keys.c.
-func memoryKeysIsSensitive(key str) (sensitive bool) {
-	// string on hot path: the key list is built and compared as text per memory tool call; check the key id
-	var keys []str = []str{"api_key", "tg_token", "tg_chat_id", "tg_chat_ids", "wifi_pass", "llm_backend", "llm_model", "llm_api_url", "wifi_ssid"}
-	sensitive = false
-	for i := 0; i < len(keys); i++ {
-		if string.EqualityByByteValue(key, keys[i]) {
-			sensitive = true
-		}
-	}
-}
-package main
-
-import "sys/string"
-
-// toolKeyCheck checks the key of a memory tool, the steps tools_memory.c
-// repeats in each handler after it reads the key. It returns "" when the key
-// is usable, else the error.
-func toolKeyCheck(key str, verb str) (problem str) {
-	problem = toolsValidateNvsKey(key)
-	if string.ByteLength(problem) > 0 {
-		return
-	}
-	if memoryKeysIsSensitive(key) {
-		problem = joinStrings([]str{"Error: cannot ", verb, " system key '", key, "'"})
-	}
-}
-package main
-
-import "sys/string"
-
-// Port of tools_memory_set_handler of tools_memory.c.
-func toolMemorySet(tree JsonTree, input i32) (ok bool, result str) { global ZclawNvsMaxValueLength
-	ok = false
-	// JSON outside the LLM path: tool argument decoding from the JSON tree; replace with a typed record (key, value)
-	key, keyFound := jsonMemberString(tree, input, "key", true)
-	if !keyFound {
-		result = "Error: 'key' required (string)"
-		return
-	}
-	value, valueFound := jsonMemberString(tree, input, "value", true)
-	if !valueFound {
-		result = "Error: 'value' required (string)"
-		return
-	}
-	result = toolKeyCheck(key, "modify")
-	if string.ByteLength(result) > 0 {
-		return
-	}
-	result = toolsValidateStringInput(value, ZclawNvsMaxValueLength)
-	if string.ByteLength(result) > 0 {
-		return
-	}
-	var stored bool = memorySet(key, value)
-	result = joinStrings([]str{"Saved: ", key, " = ", value})
-	ok = true
-}
-package main
-
-import "sys/string"
-
-// Port of tools_memory_get_handler of tools_memory.c.
-func toolMemoryGet(tree JsonTree, input i32) (ok bool, result str) {
-	ok = false
-	// JSON outside the LLM path: tool argument decoding from the JSON tree; replace with a typed record (key)
-	key, keyFound := jsonMemberString(tree, input, "key", true)
-	if !keyFound {
-		result = "Error: 'key' required (string)"
-		return
-	}
-	result = toolKeyCheck(key, "access")
-	if string.ByteLength(result) > 0 {
-		return
-	}
-	value, found := memoryGet(key)
-	if found {
-		result = joinStrings([]str{key, " = ", value})
-	} else {
-		result = joinStrings([]str{"Key '", key, "' not found"})
-	}
-	ok = true
-}
-package main
-
-import "sys/string"
-
-// Port of tools_memory_delete_handler of tools_memory.c.
-func toolMemoryDelete(tree JsonTree, input i32) (ok bool, result str) {
-	ok = false
-	// JSON outside the LLM path: tool argument decoding from the JSON tree; replace with a typed record (key)
-	key, keyFound := jsonMemberString(tree, input, "key", true)
-	if !keyFound {
-		result = "Error: 'key' required (string)"
-		return
-	}
-	result = toolKeyCheck(key, "delete")
-	if string.ByteLength(result) > 0 {
-		return
-	}
-	ok = true
-	if memoryDelete(key) {
-		result = joinStrings([]str{"Deleted: ", key})
-	} else {
-		result = joinStrings([]str{"Key not found: ", key})
-	}
-}
-package main
-
-import "sys/string"
-
-// Port of canonicalize_persona_name of tools_persona.c: the first 23 bytes
-// lower cased with ASCII tolower, then one of the four names or nothing.
-func canonicalizePersonaName(input str) (canonical str, known bool) { global gWrapperState
-	var lowered str = ""
-	var count i32 = string.ByteLength(input)
-	if count > 23 {
-		count = 23
-	}
-	for i := 0; i < count; i++ {
-		// string on hot path: a one byte string per input byte; read the bytes from string.BytesOfString
-		var code i32 = byteValue(string.SubstringByByteRange(input, i, i + 1))
-		if code >= 65 && code <= 90 {
-			code = code + 32
-		}
-		lowered = string.Concatenation(lowered, gWrapperState.byteStrings[code])
-	}
-	canonical = lowered
-	known = agentParsePersonaName(lowered)
-}
-package main
-
-// Port of tools_set_persona_handler of tools_persona.c.
-func toolSetPersona(tree JsonTree, input i32) (ok bool, result str) {
-	ok = false
-	// JSON outside the LLM path: tool argument decoding from the JSON tree; replace with a typed record (persona id)
-	persona, found := jsonMemberString(tree, input, "persona", true)
-	if !found {
-		result = "Error: 'persona' required (string)"
-		return
-	}
-	canonical, known := canonicalizePersonaName(persona)
-	if !known {
-		result = joinStrings([]str{"Error: unknown persona '", persona, "' (use neutral, friendly, technical, witty)"})
-		return
-	}
-	var stored bool = memorySet("persona", canonical)
-	result = joinStrings([]str{"Persona set to ", canonical, "."})
-	ok = true
-}
-package main
-
-// Port of tools_get_persona_handler and load_current_persona of
-// tools_persona.c. memory_get fills a 24 byte buffer.
-func toolGetPersona(tree JsonTree, input i32) (ok bool, result str) {
-	var current str = "neutral"
-	stored, found := memoryGet("persona")
-	if found {
-		canonical, known := canonicalizePersonaName(truncateBytes(stored, 23))
-		if known {
-			current = canonical
-		}
-	}
-	result = joinStrings([]str{"Current persona: ", current, ". Available: neutral, friendly, technical, witty."})
-	ok = true
-}
-package main
-
-// Port of tools_reset_persona_handler of tools_persona.c.
-func toolResetPersona(tree JsonTree, input i32) (ok bool, result str) {
-	var stored bool = memorySet("persona", "neutral")
-	result = "Persona reset to neutral."
-	ok = true
-}
-package main
-
-// Port of tools_delay_handler of tools_gpio.c. vTaskDelay of the host mock
-// only counts the delay, so no time passes.
-func toolDelay(tree JsonTree, input i32) (ok bool, result str) { global ZclawDelayMaxMs
-	ok = false
-	// JSON outside the LLM path: tool argument decoding from the JSON tree; replace with a typed record (milliseconds)
-	milliseconds, isNumber := jsonMemberNumberInt(tree, input, "milliseconds")
-	if !isNumber {
-		result = "Error: 'milliseconds' required (number)"
-		return
-	}
-	if milliseconds <= 0 {
-		result = "Error: milliseconds must be positive"
-		return
-	}
-	if milliseconds > ZclawDelayMaxMs {
-		result = joinStrings([]str{"Error: max delay is ", i32.str(ZclawDelayMaxMs), " ms (got ", i32.str(milliseconds), ")"})
-		return
-	}
-	result = joinStrings([]str{"Waited ", i32.str(milliseconds), " ms"})
-	ok = true
-}
-package main
-
-import "sys/string"
-
-// Port of tools_get_version_handler of tools_system.c, with the version
-// ota_get_version of the host mock returns.
-func toolGetVersion(tree JsonTree, input i32) (ok bool, result str) { global ZclawMockVersion
-	result = string.Concatenation("zclaw v", ZclawMockVersion)
-	ok = true
-}
-package main
-
-// Port of tools_get_health_handler of tools_system.c. A TEST_BUILD reports
-// 0 bytes of heap, and the host mock of cron says the clock is synced in UTC.
-func toolGetHealth(tree JsonTree, input i32) (ok bool, result str) { global gAgentState, ZclawMockVersion
-	result = joinStrings([]str{"Health: OK | Heap: 0 free, 0 min | Requests: ", i32.str(gAgentState.requestsThisHour), "/hr, ", i32.str(gAgentState.requestsToday), "/day | Time: synced | TZ: UTC0 (UTC) | Version: ", ZclawMockVersion})
-	ok = true
-}
-package main
-
-import "sys/string"
-
-// Port of tools_create_tool_handler of tools_system.c with user_tools_create
-// of the host mock, which keeps up to MAX_DYNAMIC_TOOLS tools, cut to their
-// buffers, and does not check for duplicates.
-func toolCreateTool(tree JsonTree, input i32) (ok bool, result str) { global gAgentState, ZclawMaxDynamicTools, ZclawToolNameMaxLength, ZclawToolDescriptionMaxLength, ZclawCronMaxActionLength
-	ok = false
-	// JSON outside the LLM path: tool argument decoding from the JSON tree; replace with a typed record (name, description, action)
-	name, nameFound := jsonMemberString(tree, input, "name", true)
-	description, descriptionFound := jsonMemberString(tree, input, "description", true)
-	action, actionFound := jsonMemberString(tree, input, "action", true)
-	if !nameFound {
-		result = "Error: 'name' required (string, no spaces)"
-		return
-	}
-	if !descriptionFound {
-		result = "Error: 'description' required (short description)"
-		return
-	}
-	if !actionFound {
-		result = "Error: 'action' required (what to do when called)"
-		return
-	}
-	var allowed str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
-	for i := 0; i < string.ByteLength(name); i++ {
-		if string.ByteIndexOfFirstSubstring(allowed, string.SubstringByByteRange(name, i, i + 1)) < 0 {
-			result = "Error: name must be alphanumeric/underscore, no spaces"
-			return
-		}
-	}
-	if len(gAgentState.userToolNames) >= ZclawMaxDynamicTools {
-		result = "Error: failed to create tool (duplicate or limit reached)"
-		return
-	}
-	gAgentState.userToolNames = append(gAgentState.userToolNames, truncateBytes(name, ZclawToolNameMaxLength - 1))
-	gAgentState.userToolDescriptions = append(gAgentState.userToolDescriptions, truncateBytes(description, ZclawToolDescriptionMaxLength - 1))
-	gAgentState.userToolActions = append(gAgentState.userToolActions, truncateBytes(action, ZclawCronMaxActionLength - 1))
-	result = joinStrings([]str{"Created tool '", name, "': ", description})
-	ok = true
-}
-package main
-
-// Port of tools_list_user_tools_handler of tools_system.c with
-// user_tools_list of the host mock, which only counts the tools.
-func toolListUserTools(tree JsonTree, input i32) (ok bool, result str) { global gAgentState
-	result = joinStrings([]str{"Mock: ", i32.str(len(gAgentState.userToolNames)), " user tools"})
-	ok = true
-}
-package main
-
-// Port of tools_delete_user_tool_handler of tools_system.c with
-// user_tools_delete of the host mock, which finds no tool to delete.
-func toolDeleteUserTool(tree JsonTree, input i32) (ok bool, result str) {
-	ok = false
-	// JSON outside the LLM path: tool argument decoding from the JSON tree; replace with a typed record (name)
-	name, nameFound := jsonMemberString(tree, input, "name", true)
-	if !nameFound {
-		result = "Error: 'name' required"
-		return
-	}
-	result = joinStrings([]str{"Tool '", name, "' not found"})
-	ok = true
-}
-package main
-
-// The result of a built-in tool that the port does not implement. The host
-// harness of the reference links handlers that print the same text.
-func toolUnavailable(name str) (ok bool, result str) {
-	ok = false
-	result = joinStrings([]str{"Error: tool '", name, "' is not available in the host build"})
-}
-package main
-
-import "sys/string"
-
-// Port of tools_execute of tools.c. The handler writes into a result
-// buffer of TOOL_RESULT_BUF_SIZE bytes.
-func toolsExecute(name str, tree JsonTree, input i32) (ok bool, result str) { global ZclawToolResultBufferSize
-	// string on hot path: the 28 entry tool table is rebuilt for every tool call; build it once at start
-	var definitions []ToolDefinition = toolDefinitions()
-	for i := 0; i < len(definitions); i++ {
-		// string on hot path: tool dispatch by name, a table scan then a 12 way compare chain; use a tool id (enum)
-		// resolved once when the reply is decoded
-		if string.EqualityByByteValue(definitions[i].name, name) {
-			if string.EqualityByByteValue(name, "memory_set") {
-				// JSON outside the LLM path: handlers decode their arguments from the reply JSON tree; pass each a typed argument record
-				ok, result = toolMemorySet(tree, input)
-			} else if string.EqualityByByteValue(name, "memory_get") {
-				ok, result = toolMemoryGet(tree, input)
-			} else if string.EqualityByByteValue(name, "memory_delete") {
-				ok, result = toolMemoryDelete(tree, input)
-			} else if string.EqualityByByteValue(name, "set_persona") {
-				ok, result = toolSetPersona(tree, input)
-			} else if string.EqualityByByteValue(name, "get_persona") {
-				ok, result = toolGetPersona(tree, input)
-			} else if string.EqualityByByteValue(name, "reset_persona") {
-				ok, result = toolResetPersona(tree, input)
-			} else if string.EqualityByByteValue(name, "delay") {
-				ok, result = toolDelay(tree, input)
-			} else if string.EqualityByByteValue(name, "get_version") {
-				ok, result = toolGetVersion(tree, input)
-			} else if string.EqualityByByteValue(name, "get_health") {
-				ok, result = toolGetHealth(tree, input)
-			} else if string.EqualityByByteValue(name, "create_tool") {
-				ok, result = toolCreateTool(tree, input)
-			} else if string.EqualityByByteValue(name, "list_user_tools") {
-				ok, result = toolListUserTools(tree, input)
-			} else if string.EqualityByByteValue(name, "delete_user_tool") {
-				ok, result = toolDeleteUserTool(tree, input)
+	block = tree.nodes[content].child
+	for block >= 0 {
+		callType, callTypeFound := jsonMemberString(tree, block, "type", false)
+		if callTypeFound && string.EqualityByByteValue(callType, "tool_use") {
+			if len(reply.calls) >= FemtoMaxToolCalls {
+				jsonReport(tree.context, joinStrings([]str{"a tool_use past the limit of ", i32.str(FemtoMaxToolCalls), " calls is dropped"}))
+				return
+			}
+			var call ToolCall
+			id, idFound := jsonMemberString(tree, block, "id", true)
+			name, nameFound := jsonMemberString(tree, block, "name", true)
+			call.id = llmToolCallFit(id, FemtoToolCallIdLength, "id")
+			call.name = llmToolCallFit(name, FemtoToolCallNameLength, "name")
+			call.inputJson = ""
+			var input i32 = jsonItem(tree, block, "input")
+			if input >= 0 {
+				// JSON outside the LLM path: input printed back to JSON for the tool to parse again; decode typed arguments here once
+				call.inputJson = jsonPrint(tree, input, false)
 			} else {
-				ok, result = toolUnavailable(name)
+				jsonReport(tree.context, "a tool_use without input is sent with {}")
 			}
-			result = truncateBytes(result, ZclawToolResultBufferSize - 1)
-			return
+			reply.calls = append(reply.calls, call)
 		}
-	}
-	ok = false
-	result = truncateBytes(string.Concatenation("Unknown tool: ", name), ZclawToolResultBufferSize - 1)
-}
-package main
-
-import "sys/string"
-
-// Port of send_response of agent.c with the queues the host harness drains
-// after each message: the channel queue gets the text cut to its buffer,
-// the Telegram queue the text and the chat id. Each queued message is
-// printed, and the printed text is the agent's output. One-shot mode keeps
-// them for the transcript and the last text as the report.
-func sendResponse(text str, chatId i64) { global ZclawChannelSendBufferSize, ZclawTelegramMaxMessageLength, gWrapperState
-	var channelText str = truncateBytes(text, ZclawChannelSendBufferSize - 1)
-	var telegramText str = truncateBytes(text, ZclawTelegramMaxMessageLength - 1)
-	var printed str = joinStrings([]str{"--- channel bytes=", i32.str(string.ByteLength(channelText)), "\n", channelText, "\n", "--- telegram chat_id=", i64.str(chatId), " bytes=", i32.str(string.ByteLength(telegramText)), "\n", telegramText})
-	if gWrapperState.oneShot {
-		gWrapperState.transcriptText = joinStrings([]str{gWrapperState.transcriptText, printed, "\n"})
-		gWrapperState.oneShotReport = text
-		// string on hot path: error state found by searching the reply text; have the caller pass a failed flag
-		gWrapperState.oneShotFailed = string.ByteIndexOfFirstSubstring(text, "Error: ") == 0
-		return
-	}
-	string.PrintLine(printed)
-}
-package main
-
-// Port of handle_start_command of agent.c.
-func handleStartCommand(chatId i64) {
-	sendResponse("zclaw online.\n\nTalk to me in normal language. You do not need command syntax.\n\nExamples:\n- what are all GPIO states\n- turn GPIO 5 on\n- remind me daily at 8:15 to water plants\n- remember that GPIO 4 controls the arcade machine\n- create a tool called arcade_on that turns GPIO 4 on\n- turn the arcade on in 10 minutes\n- switch to witty persona\n\nChat commands:\n- /help (show this message)\n- /settings (show status)\n- /stop (pause intake)\n- /resume (resume)\n\nUSB local admin commands:\n- /gpio [all|pin|pin high|pin low]\n- /diag [scope] [verbose]\n- /reboot\n- /wifi [status|scan]\n- /bootcount\n- /factory-reset confirm", chatId)
-}
-package main
-
-// Port of handle_settings_command of agent.c, cut to its 384 byte buffer.
-func handleSettingsCommand(chatId i64) { global gAgentState
-	var intake str = "active"
-	if gAgentState.paused {
-		intake = "paused"
-	}
-	var text str = joinStrings([]str{"zclaw settings:\n- Message intake: ", intake, "\n- Persona: ", gAgentState.persona, "\n- Chat commands: /start, /help, /settings, /stop, /resume\n- USB local admin: /gpio, /diag, /reboot, /wifi, /bootcount, /factory-reset\n- /gpio supports reads and writes (e.g. /gpio 9 low)\n- Persona changes: ask in normal chat (handled via tool calls)\n- Device settings are global (e.g., timezone <name>)"})
-	sendResponse(truncateBytes(text, 383), chatId)
-}
-package main
-
-import "sys/string"
-
-// The tool step of the round loop of process_message of agent.c: run the
-// tool the model asked for and keep the persona in step with it.
-// user_tools_find of the host mock finds no user tool, and cron_set is
-// refused during a cron triggered turn.
-func agentToolResult(response ParsedResponse, cronTrigger bool) (result str) { global gAgentState
-	// string on hot path: tool name compared as text for cron_set, set_persona and reset_persona; compare tool ids
-	if cronTrigger && string.EqualityByByteValue(response.toolName, "cron_set") {
-		result = "Error: cron_set is not allowed during scheduled task execution. Execute the scheduled action now instead of creating a new schedule."
-		return
-	}
-	var input JsonTree = response.tree
-	input.context = string.Concatenation(response.toolName, " input")
-	ok, output := toolsExecute(response.toolName, input, response.toolInputNode)
-	result = output
-	if ok && string.EqualityByByteValue(response.toolName, "set_persona") {
-		// JSON outside the LLM path: persona read again from the reply tree; use the typed argument the tool decoded
-		persona, found := jsonMemberString(input, response.toolInputNode, "persona", true)
-		if found && agentParsePersonaName(persona) {
-			gAgentState.persona = persona
-		}
-	} else if ok && string.EqualityByByteValue(response.toolName, "reset_persona") {
-		gAgentState.persona = "neutral"
-	}
-}
-package main
-
-import "sys/string"
-
-// The model part of process_message of agent.c: add the message to the
-// history, then up to MAX_TOOL_ROUNDS rounds of request, retry, parse and
-// tool call. It returns false when the turn ended early with an error.
-func agentRunTurn(message InboundMessage, chatId i64) (completed bool) { global gAgentState, ZclawMaxToolRounds, ZclawLlmMaxRetries
-	completed = false
-	var turnStart i32 = len(gAgentState.history)
-	var cronTrigger bool = agentIsCronTrigger(message.text)
-	var tools []ToolDefinition = toolDefinitions()
-	historyAdd("user", message.text, false, false, "", "")
-	var rounds i32 = 0
-	var done bool = false
-	for !done && rounds < ZclawMaxToolRounds {
-		rounds++
-		// string on hot path: the system prompt is rebuilt and the whole request printed again every round;
-		// keep the escaped prompt and tools text until the persona or user tools change
-		var request str = jsonBuildRequest(agentBuildSystemPrompt(gAgentState.persona), gAgentState.history, tools)
-		allowed, reason := ratelimitCheck()
-		if !allowed {
-			historyRollback(turnStart)
-			sendResponse(reason, chatId)
-			return
-		}
-		var succeeded bool = false
-		var response str = ""
-		for attempt := 0; attempt < ZclawLlmMaxRetries && !succeeded; attempt++ {
-			succeeded, response = llmRequest(request)
-		}
-		if !succeeded {
-			historyRollback(turnStart)
-			sendResponse("Error: Failed to contact LLM API after retries", chatId)
-			return
-		}
-		ratelimitRecordRequest()
-		var parsed ParsedResponse = jsonParseResponse(response)
-		if !parsed.parsed {
-			historyRollback(turnStart)
-			sendResponse("Error: Failed to parse LLM response", chatId)
-			return
-		}
-		if string.ByteLength(parsed.toolName) > 0 && string.ByteLength(parsed.toolInput) > 0 {
-			// JSON outside the LLM path: the history stores the tool input as JSON text; store a typed record
-			historyAdd("assistant", parsed.toolInput, true, false, parsed.toolId, parsed.toolName)
-			var result str = agentToolResult(parsed, cronTrigger)
-			historyAdd("user", result, false, true, parsed.toolId, "")
-		} else {
-			var text str = parsed.text
-			if string.ByteLength(text) == 0 {
-				text = "(No response from Claude)"
-			}
-			historyAdd("assistant", text, false, false, "", "")
-			sendResponse(text, chatId)
-			done = true
-		}
-	}
-	if !done {
-		historyAdd("assistant", "(Reached max tool iterations)", false, false, "", "")
-		sendResponse("(Reached max tool iterations)", chatId)
-		return
-	}
-	completed = true
-}
-package main
-
-import "sys/string"
-
-// Port of process_message of agent.c, with the reply chat id of
-// response_chat_id_for_source. Local admin commands on the serial console
-// (/gpio, /diag, /reboot, /wifi, /bootcount, /factory-reset) drive the
-// hardware and are not ported; from Telegram they are refused, as in C.
-func processMessage(message InboundMessage) { global ZclawSourceTelegram, gAgentState, ZclawSourceChannel, ZclawStartCooldownMs, ZclawMessageReplayCooldownMs, ZclawChannelReceiveBufferSize
-	var text str = message.text
-	var chatId i64 = 0L
-	// string on hot path: message source compared as text; resolve it to a source id when the message arrives
-	if string.EqualityByByteValue(message.source, ZclawSourceTelegram) {
-		chatId = message.chatId
-	}
-	var nonCommand bool = !agentIsSlashCommand(text)
-	// string on hot path: up to 12 command scans of the text per message; parse the command once into a command id
-	if agentIsCommand(text, "resume") {
-		if !gAgentState.paused {
-			sendResponse("zclaw is already active.", chatId)
-			return
-		}
-		gAgentState.paused = false
-		sendResponse("zclaw resumed. Send /start for command help.", chatId)
-		return
-	}
-	if agentIsCommand(text, "settings") {
-		handleSettingsCommand(chatId)
-		return
-	}
-	if localAdminIsCommand(text) {
-		if !string.EqualityByByteValue(message.source, ZclawSourceChannel) {
-			sendResponse("Error: local admin commands are only available on the USB serial console.", chatId)
-			return
-		}
-		fatalStop("local admin commands on the serial console are not ported")
-	}
-	if gAgentState.paused {
-		return
-	}
-	if agentIsCommand(text, "help") {
-		handleStartCommand(chatId)
-		return
-	}
-	if agentIsCommand(text, "stop") {
-		gAgentState.paused = true
-		sendResponse("zclaw paused. I will ignore new messages until /resume.", chatId)
-		return
-	}
-	var now i64 = message.uptimeUs
-	if agentIsCommand(text, "start") {
-		var sinceLastStartMs i64 = 0L
-		if gAgentState.lastStartResponseUs > 0L && now > gAgentState.lastStartResponseUs {
-			sinceLastStartMs = (now - gAgentState.lastStartResponseUs) / 1000L
-		}
-		if gAgentState.lastStartResponseUs > 0L && sinceLastStartMs < ZclawStartCooldownMs {
-			return
-		}
-		gAgentState.lastStartResponseUs = now
-		handleStartCommand(chatId)
-		return
-	}
-	if nonCommand {
-		var sinceLastMs i64 = 0L
-		if gAgentState.lastNonCommandResponseUs > 0L && now > gAgentState.lastNonCommandResponseUs {
-			sinceLastMs = (now - gAgentState.lastNonCommandResponseUs) / 1000L
-		}
-		if string.ByteLength(gAgentState.lastNonCommandText) > 0 && string.EqualityByByteValue(text, gAgentState.lastNonCommandText) && gAgentState.lastNonCommandResponseUs > 0L && sinceLastMs < ZclawMessageReplayCooldownMs {
-			return
-		}
-	}
-	if !agentRunTurn(message, chatId) {
-		return
-	}
-	if nonCommand {
-		gAgentState.lastNonCommandText = truncateBytes(text, ZclawChannelReceiveBufferSize - 1)
-		gAgentState.lastNonCommandResponseUs = now
-	}
-}
-package main
-
-// Port of agent_task of agent.c, with the state agent_test_reset and the
-// static initializers of agent.c and ratelimit.c give. It returns when the
-// input queue is empty instead of blocking.
-func agentLoopRun() { global gAgentState
-	gAgentState.persona = "neutral"
-	gAgentState.paused = false
-	gAgentState.lastStartResponseUs = 0L
-	gAgentState.lastNonCommandResponseUs = 0L
-	gAgentState.lastNonCommandText = ""
-	gAgentState.requestsThisHour = 0
-	gAgentState.requestsToday = 0
-	gAgentState.lastHour = -1L
-	gAgentState.lastDay = -1L
-	gAgentState.lastYear = -1L
-	message, found := inboundNext()
-	for found {
-		processMessage(message)
-		message, found = inboundNext()
+		block = tree.nodes[block].next
 	}
 }
 package main
 
 import "sys/time"
 
-// The main of the cx-tui build of zclaw. The TUI reads each message from
-// the terminal and hands it to the agent instead of the agent loop reading
-// the inbound file. The state is the one agentLoopRun sets before its loop.
-func main() { global gAgentState
+// Port of llm_chat_tools of llm/llm_proxy.c for the anthropic provider. It
+// adds a metrics line per round: encode, network, decode and the time before.
+func llmChatTools(systemPrompt str, messages []str, toolsJsonText str) (reply LlmReply) { global gWrapperState
+	var encodeStart i64 = time.UnixNano()
+	var body str = llmRequestBody(systemPrompt, messages, toolsJsonText)
+	var networkStart i64 = time.UnixNano()
+	status, response := netPost(llmApiUrl(), body)
+	var decodeStart i64 = time.UnixNano()
+	var decodeEnd i64 = decodeStart
+	reply.succeeded = false
+	if status == 200 {
+		reply = llmParseReply(response)
+		decodeEnd = time.UnixNano()
+	}
+	gWrapperState.metricsRound = gWrapperState.metricsRound + 1
+	// string on hot path: a metrics line is formatted every round; keep i64 fields in a fixed record and format at exit
+	gWrapperState.metricsText = joinStrings([]str{gWrapperState.metricsText, "round\t", i32.str(gWrapperState.metricsRound), "\t", i64.str(networkStart - encodeStart), "\t", i64.str(decodeStart - networkStart), "\t", i64.str(decodeEnd - decodeStart), "\t", i64.str(encodeStart - gWrapperState.metricsLastNano), "\n"})
+	gWrapperState.metricsLastNano = decodeEnd
+}
+package main
+
+import "sys/string"
+
+// Port of build_assistant_content of agent/agent_loop.c, printed.
+func agentAssistantContent(reply LlmReply) (content str) {
+	content = "["
+	var blockCount i32 = 0
+	if string.ByteLength(reply.text) > 0 {
+		content = string.Concatenation(content, joinStrings([]str{"{\"type\":\"text\",\"text\":", jsonEscapeString(reply.text), "}"}))
+		blockCount++
+	}
+	for i := 0; i < len(reply.calls); i++ {
+		var input str = reply.calls[i].inputJson
+		if string.ByteLength(input) == 0 {
+			input = "{}"
+		}
+		if blockCount > 0 {
+			content = string.Concatenation(content, ",")
+		}
+		// string on hot path: tool_use blocks joined by concatenation per call; keep typed blocks, print once in the request
+		content = string.Concatenation(content, joinStrings([]str{"{\"type\":\"tool_use\",\"id\":", jsonEscapeString(reply.calls[i].id), ",\"name\":", jsonEscapeString(reply.calls[i].name), ",\"input\":", input, "}"}))
+		blockCount++
+	}
+	content = string.Concatenation(content, "]")
+}
+package main
+
+import "sys/string"
+
+// Port of append_turn_context_prompt of agent/agent_loop.c.
+func agentTurnContext(prompt str, message InboundMessage) (extended str) {
+	var channel str = message.channel
+	if string.ByteLength(channel) == 0 {
+		channel = "(unknown)"
+	}
+	var chatId str = message.chatId
+	if string.ByteLength(chatId) == 0 {
+		chatId = "(empty)"
+	}
+	extended = string.Concatenation(prompt, joinStrings([]str{"\n## Current Turn Context\n- source_channel: ", channel, "\n- source_chat_id: ", chatId, "\n- If using cron_add for Telegram in this turn, set channel='telegram' and chat_id to source_chat_id.\n- Never use chat_id 'cron' for Telegram messages.\n"}))
+}
+package main
+
+import "sys/string"
+
+// Port of build_tool_results of agent/agent_loop.c, printed. The cron_add
+// input patch of patch_tool_input_with_context only changes what cron_add
+// receives, and cron_add is not ported, so the patch is left out.
+func agentToolResults(reply LlmReply) (content str) {
+	content = "["
+	for i := 0; i < len(reply.calls); i++ {
+		var input str = reply.calls[i].inputJson
+		if string.ByteLength(input) == 0 {
+			input = "{}"
+		}
+		// string on hot path: the tool name string is passed down to the dispatcher; pass the tool id
+		var output str = toolRegistryExecute(reply.calls[i].name, input)
+		if i > 0 {
+			content = string.Concatenation(content, ",")
+		}
+		// string on hot path: tool results joined by concatenation per call; keep typed result records
+		content = string.Concatenation(content, joinStrings([]str{"{\"type\":\"tool_result\",\"tool_use_id\":", jsonEscapeString(reply.calls[i].id), ",\"content\":", jsonEscapeString(output), "}"}))
+	}
+	content = string.Concatenation(content, "]")
+}
+package main
+
+import "sys/string"
+
+// One pass of the while loop of agent_loop_task of agent/agent_loop.c.
+func agentProcessMessage(message InboundMessage, toolsJsonText str) { global FemtoAgentMaxHistory, FemtoAgentMaxToolIterations, FemtoChannelSystem
+	var systemPrompt str = contextBuildSystemPrompt()
+	systemPrompt = agentTurnContext(systemPrompt, message)
+	var messages []str = sessionHistoryMessages(message.chatId, FemtoAgentMaxHistory)
+	// JSON outside the LLM path: the conversation is kept as JSON text between rounds; keep typed message records
+	// and print JSON only in llmRequestBody
+	messages = append(messages, joinStrings([]str{"{\"role\":\"user\",\"content\":", jsonEscapeString(message.content), "}"}))
+
+	var finalText str = ""
+	var iteration i32 = 0
+	var sentWorkingStatus bool = false
+	for iteration < FemtoAgentMaxToolIterations {
+		// string on hot path: channel compared as text every round; resolve it to a channel id when the message arrives
+		if !sentWorkingStatus && !string.EqualityByByteValue(message.channel, FemtoChannelSystem) {
+			messageBusPushOutbound(message.channel, message.chatId, "femto is working...")
+			sentWorkingStatus = true
+		}
+		var reply LlmReply = llmChatTools(systemPrompt, messages, toolsJsonText)
+		if !reply.succeeded {
+			iteration = FemtoAgentMaxToolIterations
+		} else if !reply.toolUse {
+			finalText = reply.text
+			iteration = FemtoAgentMaxToolIterations
+		} else {
+			// JSON outside the LLM path: assistant and tool result messages stored as JSON text; append typed records instead
+			messages = append(messages, joinStrings([]str{"{\"role\":\"assistant\",\"content\":", agentAssistantContent(reply), "}"}))
+			messages = append(messages, joinStrings([]str{"{\"role\":\"user\",\"content\":", agentToolResults(reply), "}"}))
+			iteration++
+		}
+	}
+
+	if string.ByteLength(finalText) > 0 {
+		var savedUser bool = sessionAppend(message.chatId, "user", message.content)
+		var savedAssistant bool = sessionAppend(message.chatId, "assistant", finalText)
+		messageBusPushOutbound(message.channel, message.chatId, finalText)
+	} else {
+		messageBusPushOutbound(message.channel, message.chatId, "Sorry, I encountered an error.")
+	}
+}
+package main
+
+// Port of agent_loop_task of agent/agent_loop.c. It returns when the inbound
+// queue is empty instead of blocking.
+func agentLoopRun() {
+	var toolsJsonText str = toolsJson(toolDefinitions())
+	message, found := inboundNext()
+	for found {
+		agentProcessMessage(inboundMessageFit(message), toolsJsonText)
+		message, found = inboundNext()
+	}
+}
+package main
+
+// The main of the cx-tui build of femtoclaw. The TUI reads each message
+// from the terminal and hands it to the agent instead of the agent loop
+// reading the inbound file.
+func main() {
 	wrapperInit()
-	gAgentState.persona = "neutral"
-	gAgentState.paused = false
-	gAgentState.lastStartResponseUs = 0L
-	gAgentState.lastNonCommandResponseUs = 0L
-	gAgentState.lastNonCommandText = ""
-	gAgentState.requestsThisHour = 0
-	gAgentState.requestsToday = 0
-	gAgentState.lastHour = -1L
-	gAgentState.lastDay = -1L
-	gAgentState.lastYear = -1L
-	tuiRun("zclaw")
+	tuiRun("femtoclaw")
 	wrapperFinish()
 }
 
-// tuiAgentInboundPrefix is the source, chat id and arrival uptime in
-// milliseconds of a typed message, in the inbound line form of inboundNext.
-// The uptime counts from the start of the TUI.
-func tuiAgentInboundPrefix() (prefix str) { global gTuiState, ZclawSourceTelegram
-	var uptimeMs i64 = (time.UnixNano() - gTuiState.startNano) / 1000000L
-	prefix = joinStrings([]str{ZclawSourceTelegram, "\t1\t", i64.str(uptimeMs), "\t"})
+// tuiAgentInboundPrefix is the channel and chat id of a typed message, in
+// the inbound line form of inboundNext.
+func tuiAgentInboundPrefix() (prefix str) { global FemtoChannelTelegram
+	prefix = joinStrings([]str{FemtoChannelTelegram, "\t1\t"})
 }
 
 // tuiAgentProcess is one pass of agentLoopRun.
 func tuiAgentProcess(message InboundMessage) {
-	processMessage(message)
+	agentProcessMessage(inboundMessageFit(message), toolsJson(toolDefinitions()))
 }
 ; CX app, text form.
 [app]
-name = Zclaw TUI
-description = cx-tui: chat with the zclaw agent and run CX programs
+name = Femtoclaw TUI
+description = cx-tui: chat with the femtoclaw agent and run CX programs
 kind = terminal
-entry = 115-main.cx
+entry = 105-main.cx
 
 [args]
 ++mode=live
@@ -3484,10 +3544,16 @@ func tuiSourceRun(name str, source str) { global TuiCodeDim, TuiCodeRed
 package main
 
 import "sys/os"
+import "sys/string"
 
-// tuiFileRun runs the CX program in the sandbox file path.
+// tuiFileRun runs the CX program in the sandbox file path. The agents name
+// files from the root, as in /spiffs/primes.cx, and the sandbox does not.
 func tuiFileRun(path str) { global TuiCodeRed
-	source, found := os.ReadAllText(path)
+	var file str = path
+	if string.ByteIndexOfFirstSubstring(path, "/") == 0 {
+		file = string.SubstringByByteRange(path, 1, string.ByteLength(path))
+	}
+	source, found := os.ReadAllText(file)
 	if !found {
 		tuiPrint(TuiCodeRed, joinStrings([]str{"cannot read ", path}))
 		return
