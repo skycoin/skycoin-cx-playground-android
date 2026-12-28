@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -138,6 +139,7 @@ func run(w *app.Window) error {
 	if err != nil {
 		return err
 	}
+	slices.SortStableFunc(u.apps, func(a, b store.App) int { return listRank(a.Manifest) - listRank(b.Manifest) })
 	for _, a := range u.apps {
 		log.Printf("cxplayground: app %s manifest verified: %s (%d files)", a.Hash, a.Manifest.Name, len(a.Manifest.Files))
 	}
@@ -173,6 +175,20 @@ func run(w *app.Window) error {
 			}
 		}
 	}
+}
+
+// listRank orders the list of apps: the agents, the other programs, the
+// benchmarks, and last the demos that the emulator tests run.
+func listRank(m *manifest.Manifest) int {
+	switch {
+	case strings.HasPrefix(m.Description, "Test demo:"):
+		return 3
+	case m.Kind == "benchmark" || strings.HasPrefix(m.Name, "Benchmark:"):
+		return 2
+	case m.Kind == terminalKind:
+		return 0
+	}
+	return 1
 }
 
 // text is one line of text, or wrapped lines when wrap is set.
