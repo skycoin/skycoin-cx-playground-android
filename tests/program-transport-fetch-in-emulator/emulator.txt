@@ -3,3 +3,5 @@
 ready start app="Programs: fetch over UDP"
 program-server 7002 served cx playground test signer
 timeout 60
+# The network is off in a new install, the test turns it on.
+setprop debug.cxplayground.network.programs 1

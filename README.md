@@ -96,6 +96,13 @@ loader below fetches programs over the network into the same layout.
 
 ### Programs over UDP
 
+Programs from the network are off until the user turns them on in
+`settings` on the app list. While they are off, the kinds `fetch`, `programs`,
+`loader`, `subscribe` and `thin` below open no connection and only say so. The
+choice is in `network-settings.txt` in the files dir, and a missing or broken
+file means off. In test mode the property
+`debug.cxplayground.network.programs` set to 1 turns them on for the rig.
+
 A program can also come from a server over UDP as a signed manifest and
 512-byte blocks, as docs/ProgramDistribution.md describes. `programblocks`
 holds the format, the server and the client, and `cmd/programblocks` serves a
@@ -363,6 +370,7 @@ suite at once with that many runs.
 | `program-validation-report-text` (go) | the report text of two programs matches the expected lines |
 | `program-loader-store-resume` (go) | a download stopped part way resumes from the kept blocks, asking only for the missing ones; a list from any valid signer syncs, a client pinned to another key refuses it, and `trusted.txt` decides which signers run without asking |
 | `program-signer-trust` (go) | D27 in the Go client: an invalid signature is refused, any valid signer is accepted and its key reported, a trusted key runs without a question, another key only when confirmed, and pinning refuses other keys |
+| `program-network-off-refused-in-emulator` | a fetch app in a new install fetches nothing and names the setting |
 | `program-signer-question-run-in-emulator` | a fetch app whose trusted key is another one asks the user, who taps run, and the program runs |
 | `program-signer-question-refuse-in-emulator` | the same question answered with refuse, and the program does not run |
 | `program-loader-lister` (go) | `index.txt` of 10 and 1000 programs reads back row for row with the same number of allocations |

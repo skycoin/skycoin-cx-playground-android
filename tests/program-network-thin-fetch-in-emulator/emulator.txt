@@ -7,3 +7,5 @@ ready start app="Programs: get as a thin node"
 program-nodes 7020 1 publish cx playground test signer
 program-node-type super
 timeout 60
+# The network is off in a new install, the test turns it on.
+setprop debug.cxplayground.network.programs 1

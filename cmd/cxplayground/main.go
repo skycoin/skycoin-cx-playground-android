@@ -262,6 +262,11 @@ func (u *ui) layoutList(gtx layout.Context) {
 func (u *ui) start(a *store.App) {
 	u.cur, u.result, u.leaveReq, u.focused, u.edit = a, "", false, false, nil
 	u.runID++
+	if networkKind(a.Manifest.Kind) && !u.networkProgramsOn() {
+		u.bench = nil
+		u.launch(a, func(io.Writer) (*preparedProgram, error) { return nil, errNetworkProgramsOff })
+		return
+	}
 	switch a.Manifest.Kind {
 	case "benchmark":
 		u.host, u.bench = nil, newBenchmarkScreen(u.src, *a, u.w.Invalidate, u.trace)

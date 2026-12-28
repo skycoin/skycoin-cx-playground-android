@@ -4,3 +4,5 @@ ready start app="Programs: signer question, run"
 program-server 7006 served cx playground test signer
 input untimed
 timeout 60
+# The network is off in a new install, the test turns it on.
+setprop debug.cxplayground.network.programs 1

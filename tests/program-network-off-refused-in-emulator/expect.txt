@@ -1,0 +1,2 @@
+out programs from the network are off
+finished app="Programs: fetch over UDP" err=programs from the network are off
