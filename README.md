@@ -6,9 +6,15 @@ An Android app that lists CX programs and runs them. The UI is
 
 ```
 make test     # unit tests, and every app in apps/ run headless twice in one process
-make apk      # build/cx-playground.apk for arm64 and amd64
+make apk      # build/cx-playground.apk for arm64 and amd64, signed with the debug key
+make apk-unsigned  # build/cx-playground-unsigned.apk, the release APK with no signature
 make install  # adb install and start
 ```
+
+`version.properties` holds the version name and code of the APK, and
+`make check-version` checks that the two fit. gogio is built at the commit the
+Makefile names. Two builds of `make apk-unsigned` from the same commit with the
+same Go, NDK and build-tools give the same bytes.
 
 ## Apps, manifests and hashes
 
