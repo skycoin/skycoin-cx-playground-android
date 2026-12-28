@@ -22,12 +22,18 @@ import (
 // it at build time: make apk BENCHMARK_UPLOAD_URL=https://host/runs
 var benchmarkUploadURL string
 
+// uploadQuestion says what an upload sends. The document itself is the text
+// under the controls, the same bytes UploadResults posts.
+const uploadQuestion = "This sends the text below, from the line ; CX playground benchmark run to the end, and nothing else: when the run was, its times and hashes, the maker, model, Android version, processor and memory of this phone, the versions of the app and its parts, and a random run number. The server also sees your network address and may show the results to others. Nothing is sent before you tap send."
+
 // benchmarkScreen is the benchmark suite app: a run count, a start button,
 // the progress and results, and upload.
 type benchmarkScreen struct {
 	files                      map[string][]byte
 	runs                       int
 	fewer, more, begin, upload widget.Clickable
+	uploadSend, uploadCancel   widget.Clickable
+	uploadAsked                bool // the upload question is open
 
 	out     *console
 	trace   *tracer
@@ -170,8 +176,20 @@ func (u *ui) layoutBenchmark(gtx layout.Context) {
 	s.mu.Lock()
 	finished, uploadStatus, uploading := s.document != nil, s.uploadStatus, s.uploading
 	s.mu.Unlock()
-	if finished && benchmarkUploadURL != "" && s.upload.Clicked(gtx) {
-		s.startUpload(invalidate)
+	if finished && benchmarkUploadURL != "" {
+		if s.upload.Clicked(gtx) {
+			s.uploadAsked = true
+			s.trace.printf("upload ask url=%s", benchmarkUploadURL)
+		}
+		if s.uploadCancel.Clicked(gtx) {
+			s.uploadAsked = false
+			s.trace.printf("upload answer send=false")
+		}
+		if s.uploadSend.Clicked(gtx) && s.uploadAsked {
+			s.uploadAsked = false
+			s.trace.printf("upload answer send=true")
+			s.startUpload(invalidate)
+		}
 	}
 	u.result = s.status()
 
@@ -207,6 +225,17 @@ func (u *ui) layoutBenchmark(gtx layout.Context) {
 			controls = append(controls, plain(dim, "upload disabled: this build has no upload URL"))
 		case uploading:
 			controls = append(controls, plain(dim, uploadStatus))
+		case s.uploadAsked:
+			controls = append(controls,
+				plain(refused, "Send these results to "+benchmarkUploadURL+" ?"),
+				plain(fg, uploadQuestion),
+				func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{}.Layout(gtx,
+						layout.Rigid(clickable(&s.uploadSend, "[ send ]  ")),
+						layout.Rigid(clickable(&s.uploadCancel, "[ cancel ]")),
+					)
+				},
+			)
 		default:
 			controls = append(controls, clickable(&s.upload, "[ upload results ]"))
 			if uploadStatus != "" {

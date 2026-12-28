@@ -546,8 +546,10 @@ The choices below were made without a spec and are provisional.
   `go test -tags cxopcount ./tests/benchmark-opcounts` checks them (`make test`
   runs it). The old executor counts expressions and the vm counts
   instructions, so ops/ms is only comparable within one executor.
-- **Upload.** POST of the document to `BENCHMARK_UPLOAD_URL`, set at build time
-  with `make apk BENCHMARK_UPLOAD_URL=https://host/runs`. It is empty by
+- **Upload.** Only when the user asks for it. `upload results` opens a question
+  that names the URL and what is sent, with the whole document on the same
+  screen, and only `send` there posts it. The URL is set at build time with
+  `make apk BENCHMARK_UPLOAD_URL=https://host/runs`. It is empty by
   default, and then the app says that upload is disabled. Release APKs
   upload to the collector below.
 - **Device profile.** Android release and API level, manufacturer, model and
