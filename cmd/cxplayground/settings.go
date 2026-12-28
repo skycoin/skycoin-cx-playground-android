@@ -24,6 +24,7 @@ type settingsScreen struct {
 	save      widget.Clickable
 	forgetKey widget.Clickable
 	status    string
+	scroll    layout.List
 
 	// Programs from the network, stored as soon as it is changed.
 	network       bool
@@ -32,7 +33,7 @@ type settingsScreen struct {
 }
 
 func newSettingsScreen() *settingsScreen {
-	s := &settingsScreen{providers: make([]widget.Clickable, len(modelbackend.Providers))}
+	s := &settingsScreen{scroll: layout.List{Axis: layout.Vertical}, providers: make([]widget.Clickable, len(modelbackend.Providers))}
 	for _, e := range []*widget.Editor{&s.url, &s.model, &s.key} {
 		e.SingleLine = true
 	}
@@ -121,6 +122,11 @@ func (u *ui) layoutSettings(gtx layout.Context) {
 	provider := s.settings.Provider
 	urlHint := modelbackend.ProviderDefaultURL[provider]
 	modelHint := modelbackend.ProviderDefaultModel[provider]
+	urlLabel, providerText := "URL of your own server", "Your messages and the files the agent reads go to the server you run."
+	if provider != modelbackend.ProviderBackend {
+		urlLabel = "URL"
+		providerText = "Your messages and the files the agent reads go to " + modelbackend.ProviderText[provider] + ", or to the URL below. The service of " + modelbackend.ProviderText[provider] + " is not free software and needs an account."
+	}
 	if modelHint == "" {
 		modelHint = "the agent's own model"
 	}
@@ -155,7 +161,7 @@ func (u *ui) layoutSettings(gtx layout.Context) {
 				return row.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{}.Layout(gtx,
 						button(&u.back, "< apps  "),
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return u.line(gtx, span{fg, "Model backend"}) }),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return u.line(gtx, span{fg, "Settings"}) }),
 					)
 				})
 			}),
@@ -170,14 +176,17 @@ func (u *ui) layoutSettings(gtx layout.Context) {
 						}
 						buttons = append(buttons, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return s.providers[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return u.text(gtx, c, "["+name+"] ", false)
+								return layout.Inset{Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return u.text(gtx, c, "["+modelbackend.ProviderText[name]+"] ", false)
+								})
 							})
 						}))
 					}
-					return layout.Flex{}.Layout(gtx, buttons...)
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, buttons...)
 				})
 			}),
-			editor(&s.url, "URL, a backendstore serve or the provider endpoint", urlHint),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.text(gtx, dim, providerText, true) }),
+			editor(&s.url, urlLabel, urlHint),
 			editor(&s.model, "model", modelHint),
 		}
 		if provider != modelbackend.ProviderBackend {
@@ -205,6 +214,9 @@ func (u *ui) layoutSettings(gtx layout.Context) {
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.text(gtx, refused, s.networkStatus, true) }),
 		)
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+		// One item that scrolls, as the page is longer than a small screen.
+		return s.scroll.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+		})
 	})
 }

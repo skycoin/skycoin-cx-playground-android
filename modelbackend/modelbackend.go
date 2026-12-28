@@ -29,7 +29,17 @@ const (
 )
 
 // Providers lists the providers in the order the settings screen offers them.
+// The self-hosted one is first and the default.
 var Providers = []string{ProviderBackend, ProviderAnthropic, ProviderOpenAI, ProviderOpenRouter}
+
+// ProviderText is the name the app shows for each provider. The settings file
+// keeps the provider constants, so older files stay valid.
+var ProviderText = map[string]string{
+	ProviderBackend:    "self-hosted",
+	ProviderAnthropic:  "Anthropic",
+	ProviderOpenAI:     "OpenAI",
+	ProviderOpenRouter: "OpenRouter",
+}
 
 // ProviderDefaultURL is the endpoint of each provider when Settings.URL is
 // empty. zclaw-c/main-config.h has the same OpenRouter URL.
@@ -147,7 +157,7 @@ func (s Settings) Summary() string {
 	if model == "" {
 		model = "the agent's model"
 	}
-	text := fmt.Sprintf("%s %s, %s", s.Provider, s.Endpoint(), model)
+	text := fmt.Sprintf("%s %s, %s", ProviderText[s.Provider], s.Endpoint(), model)
 	if s.Provider != ProviderBackend {
 		text += ", " + s.KeyText()
 	}

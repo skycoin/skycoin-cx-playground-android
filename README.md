@@ -475,9 +475,12 @@ in the ports, since each typed message goes through the inbound wrapper.
 
 `settings` on the app list sets where the model requests go (D137):
 
-- `backend`, a `backendstore serve` run on another machine, which keeps the
-  API key there. The URL is that server, `http://HOST:18080`.
-- `anthropic`, `openai` or `openrouter` directly, with a model name and an
+- `self-hosted`, the default, a server the user runs. The app posts Anthropic
+  Messages requests to `URL/v1/messages` there. `backendstore serve` is such a
+  server and can forward to a model on the same computer, for example Ollama:
+  `backendstore serve -provider openai -upstream http://127.0.0.1:11434/v1/chat/completions -model NAME -memo=false -listen :18080`.
+  The URL in the app is then `http://HOST:18080`. The settings file calls it `backend`.
+- `Anthropic`, `OpenAI` or `OpenRouter` directly, with a model name and an
   API key. The key is stored only in the app's private files dir, in
   `model-settings.txt` with mode 0600, never logged and never shown again,
   only its length. OpenRouter uses `https://openrouter.ai/api/v1/chat/completions`,

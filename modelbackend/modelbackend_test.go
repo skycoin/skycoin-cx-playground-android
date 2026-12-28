@@ -78,7 +78,7 @@ func TestFunctionalRequestOpenRouterTranslates(t *testing.T) {
 
 func TestFunctionalSettingsRoundTripIsPrivate(t *testing.T) {
 	dir := t.TempDir()
-	if s, err := SettingsRead(dir); err != nil || s.Provider != ProviderBackend {
+	if s, err := SettingsRead(dir); err != nil || s.Provider != ProviderBackend || Providers[0] != ProviderBackend {
 		t.Fatalf("no settings gave %+v %v", s, err)
 	}
 	want := Settings{Provider: ProviderOpenRouter, Model: "qwen/qwen3.8-27b", Key: "test-secret-key"}
@@ -95,5 +95,24 @@ func TestFunctionalSettingsRoundTripIsPrivate(t *testing.T) {
 	}
 	if strings.Contains(got.Summary(), "test-secret") || strings.Contains(got.KeyText(), "test-secret") {
 		t.Fatalf("summary shows the key: %s", got.Summary())
+	}
+}
+
+// TestFunctionalSettingsOfOlderVersions reads the settings file each provider
+// had before the app showed ProviderText, and keeps what the user chose.
+func TestFunctionalSettingsOfOlderVersions(t *testing.T) {
+	for provider, shown := range map[string]string{"backend": "self-hosted ", "anthropic": "Anthropic ", "openai": "OpenAI ", "openrouter": "OpenRouter "} {
+		dir := t.TempDir()
+		old := "; Model backend of the micro agents. Private to the app.\n[model]\nprovider = " + provider + "\nurl = http://192.168.1.5:18080\nmodel = m\n"
+		if err := os.WriteFile(filepath.Join(dir, SettingsFile), []byte(old), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := SettingsRead(dir)
+		if want := (Settings{Provider: provider, URL: "http://192.168.1.5:18080", Model: "m"}); err != nil || got != want {
+			t.Fatalf("read %+v %v, want %+v", got, err, want)
+		}
+		if !strings.HasPrefix(got.Summary(), shown) {
+			t.Fatalf("summary %q does not start with %q", got.Summary(), shown)
+		}
 	}
 }
