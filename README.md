@@ -649,3 +649,10 @@ image, so a program with slices does not run there yet.
 The whole UI, CX `app.Text` included, is JetBrains Mono at one size on a
 dark background, plain text lines with no boxes. The font is under the SIL
 Open Font License 1.1, see `cmd/cxplayground/font/OFL.txt`.
+
+## Licence
+
+BSD-1-Clause, see [LICENSE](LICENSE). The C sources of the agents that were
+ported to CX are under the MIT licence, see the `LICENSE` file in
+`femtoclaw-c/`, `mimiclaw-c/` and `zclaw-c/`. The font is under the SIL Open
+Font License 1.1, see `cmd/cxplayground/font/OFL.txt`.
