@@ -1,0 +1,5 @@
+# In a new install programs from the network are off, so the app fetches
+# nothing and says where to turn them on.
+app Programs: fetch over UDP
+ready start app="Programs: fetch over UDP"
+timeout 30

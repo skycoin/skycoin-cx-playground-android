@@ -7,3 +7,5 @@
 ready start app="Programs: announce and request"
 program-nodes 7010 3 publish cx playground test signer
 timeout 60
+# The network is off in a new install, the test turns it on.
+setprop debug.cxplayground.network.programs 1

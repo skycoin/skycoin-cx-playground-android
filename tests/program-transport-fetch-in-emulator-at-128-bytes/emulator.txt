@@ -7,3 +7,5 @@ program-server 7004 served cx playground test signer
 program-packet 128
 timeout 60
 capture udp.pcap
+# The network is off in a new install, the test turns it on.
+setprop debug.cxplayground.network.programs 1

@@ -12,8 +12,9 @@ import (
 	"github.com/skycoin/skycoin-cx-playground-android/modelbackend"
 )
 
-// settingsScreen edits where the model requests of the agents go. The key
-// is kept in the app's private files dir and never shown again.
+// settingsScreen edits where the model requests of the agents go and whether
+// programs from the network may run. The key is kept in the app's private files
+// dir and never shown again.
 type settingsScreen struct {
 	settings  modelbackend.Settings
 	providers []widget.Clickable
@@ -23,6 +24,11 @@ type settingsScreen struct {
 	save      widget.Clickable
 	forgetKey widget.Clickable
 	status    string
+
+	// Programs from the network, stored as soon as it is changed.
+	network       bool
+	networkSwitch widget.Clickable
+	networkStatus string
 }
 
 func newSettingsScreen() *settingsScreen {
@@ -34,6 +40,10 @@ func newSettingsScreen() *settingsScreen {
 	dir, err := app.DataDir()
 	if err == nil {
 		s.settings, err = modelbackend.SettingsRead(dir)
+		var networkErr error
+		if s.network, networkErr = networkProgramsRead(dir); networkErr != nil {
+			s.networkStatus = fmt.Sprintf("read as off: %v", networkErr)
+		}
 	}
 	if err != nil {
 		s.status = fmt.Sprintf("settings: %v", err)
@@ -91,6 +101,22 @@ func (u *ui) layoutSettings(gtx layout.Context) {
 		s.settings.Key = ""
 		s.key.SetText("")
 		s.status = "key forgotten, save to keep it so"
+	}
+	if s.networkSwitch.Clicked(gtx) {
+		dir, err := app.DataDir()
+		if err == nil {
+			err = networkProgramsWrite(dir, !s.network)
+		}
+		if err != nil {
+			s.networkStatus = fmt.Sprintf("not saved: %v", err)
+		} else {
+			s.network, s.networkStatus = !s.network, ""
+			u.trace.printf("network programs on=%t", s.network)
+		}
+	}
+	network, networkSwitch := "off", "[ turn on ]"
+	if s.network {
+		network, networkSwitch = "on", "[ turn off ]"
 	}
 	provider := s.settings.Provider
 	urlHint := modelbackend.ProviderDefaultURL[provider]
@@ -164,6 +190,20 @@ func (u *ui) layoutSettings(gtx layout.Context) {
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.text(gtx, dim, s.status, true) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return row.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.line(gtx, span{fg, "Programs from the network: "}, span{link, network})
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.text(gtx, dim, "Some apps of the list fetch a CX program from a server and run it. The app checks its signature and gives it no files and no processes, but it can open network connections.", true)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return row.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{}.Layout(gtx, button(&s.networkSwitch, networkSwitch))
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.text(gtx, refused, s.networkStatus, true) }),
 		)
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	})

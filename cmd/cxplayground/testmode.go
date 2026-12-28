@@ -30,6 +30,8 @@ type testSettings struct {
 	// modelBackend, when set, is the backendstore URL of the terminal apps
 	// instead of the saved model settings.
 	modelBackend string
+	// networkPrograms lets programs from the network run without the setting.
+	networkPrograms bool
 }
 
 const (
@@ -37,6 +39,7 @@ const (
 	autostartProperty    = "debug.cxplayground.autostart"
 	benchmarkProperty    = "debug.cxplayground.benchmark.runs"
 	modelBackendProperty = "debug.cxplayground.model.backend"
+	networkProperty      = "debug.cxplayground.network.programs"
 )
 
 func loadTestSettings() testSettings {
@@ -59,6 +62,7 @@ func loadTestSettings() testSettings {
 	}
 	s.modelBackend = read(modelBackendProperty, "CXPLAYGROUND_MODEL_BACKEND")
 	s.benchmarkRuns, _ = strconv.Atoi(read(benchmarkProperty, "CXPLAYGROUND_BENCHMARK_RUNS"))
+	s.networkPrograms = s.enabled && read(networkProperty, "CXPLAYGROUND_NETWORK_PROGRAMS") == "1"
 	if s.autostart != "" {
 		s.enabled = true
 	}
