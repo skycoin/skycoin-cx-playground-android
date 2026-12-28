@@ -43,6 +43,7 @@ import "sys/string"
 func joinStrings(parts []str) (joined str) {
 	joined = ""
 	for i := 0; i < len(parts); i++ {
+		// string on hot path: each part copies the whole result so far; size the parts once and copy into one buffer
 		joined = string.Concatenation(joined, parts[i])
 	}
 }
@@ -577,6 +578,7 @@ import "sys/string"
 // field count. Anything else means the replay diverged from the recording.
 func tapeNext(kind str, fieldCount i32) (fields []str) { global gWrapperState
 	var found str = tapePeekKind()
+	// string on hot path: (replay) record kind compared as text per wrapper call; parse kinds to an enum when the tape loads
 	if !string.EqualityByByteValue(found, kind) {
 		fatalStop(joinStrings([]str{"tape record ", i32.str(gWrapperState.tapePosition + 1), " is '", found, "', the port asked for '", kind, "'"}))
 	}
@@ -1176,6 +1178,7 @@ func jsonKeyEqualFold(a str, b str) (equal bool) {
 	var upper str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 	var lower str = "abcdefghijklmnopqrstuvwxyz"
 	for i := 0; equal && i < count; i++ {
+		// string on hot path: one byte strings and a table search per key byte; compare byte values, or intern keys to ids
 		var x str = string.SubstringByByteRange(a, i, i + 1)
 		var y str = string.SubstringByByteRange(b, i, i + 1)
 		var xUpper i32 = string.ByteIndexOfFirstSubstring(upper, x)
@@ -1255,6 +1258,7 @@ func jsonEscapeString(s str) (quoted str) {
 	var i i32 = 0
 	for i < count {
 		var code i32 = ui8.i32(bytes[i])
+		// string on hot path: a replacement string per input byte; switch on the byte and write escapes into a byte buffer
 		var replacement str = ""
 		var step i32 = 1
 		if code == 34 {
@@ -2123,6 +2127,7 @@ func jsonItem(tree JsonTree, index i32, name str) (member i32) { global JsonKind
 	}
 	var child i32 = tree.nodes[index].child
 	for child >= 0 {
+		// string on hot path: member lookup by name, case folded per call; resolve known keys to ids when the tree is parsed
 		if jsonKeyEqualFold(tree.nodes[child].key, name) {
 			member = child
 			return
@@ -2550,6 +2555,7 @@ import "sys/string"
 // Port of context_build_system_prompt of agent/context_builder.c.
 func contextBuildSystemPrompt() (prompt str) { global gWrapperState, MimiSoulFile, MimiUserFile
 	var codeToolLines str = ""
+	// string on hot path: ++code-tools searched as text per message; parse it to two bools in wrapperInit
 	if string.ByteIndexOfFirstSubstring(gWrapperState.codeTools, "run_cx") >= 0 {
 		codeToolLines = "- run_cx: Compile and run CX files on SPIFFS and get their output.\n"
 	}
@@ -2589,6 +2595,7 @@ func sessionAppend(chatId str, role str, content str) (appended bool) {
 		return
 	}
 	var epoch i32 = dateInt32(clockNow())
+	// JSON outside the LLM path: session log line built as JSON; replace with a fixed record (role id, ts, length, content)
 	var line str = joinStrings([]str{"{\"role\":", jsonEscapeString(role), ",\"content\":", jsonEscapeString(content), ",\"ts\":", i32.str(epoch), "}\n"})
 	appended = fileAppend(path, line)
 }
@@ -2624,12 +2631,14 @@ func sessionHistoryMessages(chatId str, maxMessages i32) (messages []str) { glob
 			take = MimiSessionLineBufferSize - 1
 			portReport(joinStrings([]str{"session ", path, " piece ", i32.str(piece), ": a line longer than ", i32.str(take), " bytes, fgets splits it"}))
 		}
+		// string on hot path: the session file is cut into substrings per message; read length prefixed records
 		var line str = string.SubstringByByteRange(rest, 0, take)
 		rest = string.SubstringByByteRange(rest, take, string.ByteLength(rest))
 		if string.EqualityByByteValue(string.SubstringByByteRange(line, take - 1, take), "\n") {
 			line = string.SubstringByByteRange(line, 0, take - 1)
 		}
 		if string.ByteLength(line) > 0 {
+			// JSON outside the LLM path: session log parsed back from JSON per message; replace with fixed records read by length
 			var tree JsonTree = jsonParse(line, joinStrings([]str{path, " piece ", i32.str(piece)}))
 			if tree.parsed {
 				trees = append(trees, tree)
@@ -2649,6 +2658,7 @@ func sessionHistoryMessages(chatId str, maxMessages i32) (messages []str) { glob
 		var text i32 = jsonItem(tree, tree.root, "content")
 		var entry str = ""
 		if role >= 0 && text >= 0 {
+			// JSON outside the LLM path: role and content looked up by name and escaped again; keep typed history records
 			roleValue, roleString := jsonMemberString(tree, tree.root, "role", true)
 			textValue, textString := jsonMemberString(tree, tree.root, "content", true)
 			if roleString {
@@ -2703,6 +2713,7 @@ func toolDefinitions() (definitions []ToolDefinition) { global gWrapperState
 	definitions = append(definitions, ToolDefinition{name: "gpio_write", description: "Set a GPIO pin HIGH or LOW. Controls LEDs, relays, and other digital outputs.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"pin\":{\"type\":\"integer\",\"description\":\"GPIO pin number\"},\"state\":{\"type\":\"integer\",\"description\":\"1 for HIGH, 0 for LOW\"}},\"required\":[\"pin\",\"state\"]}"})
 	definitions = append(definitions, ToolDefinition{name: "gpio_read", description: "Read a GPIO pin state. Returns HIGH or LOW. Use for checking switches, sensors, and digital inputs.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"pin\":{\"type\":\"integer\",\"description\":\"GPIO pin number\"}},\"required\":[\"pin\"]}"})
 	definitions = append(definitions, ToolDefinition{name: "gpio_read_all", description: "Read all allowed GPIO pin states in a single call. Returns each pin's HIGH/LOW state.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{},\"required\":[]}"})
+	// string on hot path: ++code-tools searched as text on every call; parse it to two bools in wrapperInit
 	if string.ByteIndexOfFirstSubstring(gWrapperState.codeTools, "run_cx") >= 0 {
 		definitions = append(definitions, ToolDefinition{name: "run_cx", description: "Compile and run CX files with cx and return the exit code, standard output and standard error. The program runs in a copy of /spiffs, so files it writes are discarded.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"files\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"CX files to run together, each a path starting with /spiffs/\"},\"args\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Optional arguments for the program\"}},\"required\":[\"files\"]}"})
 	}
@@ -2742,6 +2753,7 @@ import "sys/string"
 // reply parser already accepted, so cJSON_Parse cannot fail; input that is
 // not an object has no path, as cJSON_GetObjectItem finds none.
 func toolReadFile(inputJson str) (output str) {
+	// JSON outside the LLM path: tool argument decoding; replace with a typed record (path)
 	var input JsonTree = jsonParse(inputJson, "read_file input")
 	if !input.parsed {
 		output = "Error: invalid JSON input"
@@ -2765,6 +2777,7 @@ import "sys/string"
 
 // Port of tool_write_file_execute of tools/tool_files.c.
 func toolWriteFile(inputJson str) (output str) {
+	// JSON outside the LLM path: tool argument decoding; replace with a typed record (path, content)
 	var input JsonTree = jsonParse(inputJson, "write_file input")
 	if !input.parsed {
 		output = "Error: invalid JSON input"
@@ -2793,6 +2806,7 @@ import "sys/string"
 // Port of tool_edit_file_execute of tools/tool_files.c: replace the first
 // occurrence of old_string, as strstr finds it, and write the file back.
 func toolEditFile(inputJson str) (output str) { global ToolFilesMaxFileSize
+	// JSON outside the LLM path: tool argument decoding; replace with a typed record (path, old, new)
 	var input JsonTree = jsonParse(inputJson, "edit_file input")
 	if !input.parsed {
 		output = "Error: invalid JSON input"
@@ -2839,6 +2853,7 @@ import "sys/string"
 // Port of tool_list_dir_execute of tools/tool_files.c. The C buffer limit on
 // the listing is not ported.
 func toolListDir(inputJson str) (output str) {
+	// JSON outside the LLM path: tool argument decoding; replace with a typed record (prefix, present flag)
 	var input JsonTree = jsonParse(inputJson, "list_dir input")
 	prefix, prefixFound := jsonMemberString(input, input.root, "prefix", false)
 	names, found := dirList()
@@ -2975,6 +2990,7 @@ import "sys/string"
 func toolRun(name str, inputJson str) (output str) { global gWrapperState, WrapperModeReplay, WrapperModeRecord
 	if gWrapperState.mode == WrapperModeReplay {
 		var fields []str = tapeNext("tool-run", 4)
+		// JSON outside the LLM path: (replay) tool-run record keyed by tool name and JSON input text; key it by tool id and typed arguments
 		if !string.EqualityByByteValue(fields[1], name) || !string.EqualityByByteValue(fields[2], inputJson) {
 			fatalStop(joinStrings([]str{"tool-run of ", name, " ", inputJson, ", the tape has ", fields[1], " ", fields[2]}))
 		}
@@ -2999,8 +3015,11 @@ import "sys/string"
 
 // Port of tool_registry_execute of tools/tool_registry.c.
 func toolRegistryExecute(name str, inputJson str) (output str) {
+	// string on hot path: the tool table is rebuilt for every tool call; build it once at start
 	var definitions []ToolDefinition = toolDefinitions()
 	for i := 0; i < len(definitions); i++ {
+		// string on hot path: tool dispatch by name, a table scan then a compare chain; use a tool id (enum)
+		// resolved once when the reply is decoded
 		if string.EqualityByByteValue(definitions[i].name, name) {
 			if string.EqualityByByteValue(name, "get_current_time") {
 				output = toolGetTime(inputJson)
@@ -3029,6 +3048,7 @@ package main
 type ToolCall struct {
 	id str
 	name str
+	// JSON outside the LLM path: tool arguments kept as JSON text; replace with a typed argument record per tool
 	inputJson str
 }
 package main
@@ -3062,11 +3082,13 @@ import "sys/string"
 // The request body that llm_chat_tools of llm/llm_proxy.c builds and prints
 // with cJSON_PrintUnformatted for the anthropic provider.
 func llmRequestBody(systemPrompt str, messages []str, toolsJsonText str) (body str) { global MimiModel, MimiMaxTokens
+	// string on hot path: the system prompt is escaped again every round; escape it once per message and keep it
 	body = joinStrings([]str{"{\"model\":", jsonEscapeString(MimiModel), ",\"max_tokens\":", i32.str(MimiMaxTokens), ",\"system\":", jsonEscapeString(systemPrompt), ",\"messages\":["})
 	for i := 0; i < len(messages); i++ {
 		if i > 0 {
 			body = string.Concatenation(body, ",")
 		}
+		// string on hot path: the body grows by concatenation, copying it per message; write into one preallocated buffer
 		body = string.Concatenation(body, messages[i])
 	}
 	body = string.Concatenation(body, "]")
@@ -3096,6 +3118,7 @@ func llmParseReply(response str) (reply LlmReply) { global MimiMaxToolCalls, Mim
 	reply.succeeded = true
 	stopReason, stopFound := jsonMemberString(tree, tree.root, "stop_reason", true)
 	if stopFound {
+		// string on hot path: stop reason and block types compared as text; decode them to kind enums in the JSON layer
 		reply.toolUse = string.EqualityByByteValue(stopReason, "tool_use")
 	}
 	var content i32 = jsonItem(tree, tree.root, "content")
@@ -3130,6 +3153,7 @@ func llmParseReply(response str) (reply LlmReply) { global MimiMaxToolCalls, Mim
 			call.inputJson = ""
 			var input i32 = jsonItem(tree, block, "input")
 			if input >= 0 {
+				// JSON outside the LLM path: input printed back to JSON for the tool to parse again; decode typed arguments here once
 				call.inputJson = jsonPrint(tree, input, false)
 			} else {
 				jsonReport(tree.context, "a tool_use without input is sent with {}")
@@ -3158,6 +3182,7 @@ func llmChatTools(systemPrompt str, messages []str, toolsJsonText str) (reply Ll
 		decodeEnd = time.UnixNano()
 	}
 	gWrapperState.metricsRound = gWrapperState.metricsRound + 1
+	// string on hot path: a metrics line is formatted every round; keep i64 fields in a fixed record and format at exit
 	gWrapperState.metricsText = joinStrings([]str{gWrapperState.metricsText, "round\t", i32.str(gWrapperState.metricsRound), "\t", i64.str(networkStart - encodeStart), "\t", i64.str(decodeStart - networkStart), "\t", i64.str(decodeEnd - decodeStart), "\t", i64.str(encodeStart - gWrapperState.metricsLastNano), "\n"})
 	gWrapperState.metricsLastNano = decodeEnd
 }
@@ -3181,6 +3206,7 @@ func agentAssistantContent(reply LlmReply) (content str) {
 		if blockCount > 0 {
 			content = string.Concatenation(content, ",")
 		}
+		// string on hot path: tool_use blocks joined by concatenation per call; keep typed blocks, print once in the request
 		content = string.Concatenation(content, joinStrings([]str{"{\"type\":\"tool_use\",\"id\":", jsonEscapeString(reply.calls[i].id), ",\"name\":", jsonEscapeString(reply.calls[i].name), ",\"input\":", input, "}"}))
 		blockCount++
 	}
@@ -3216,10 +3242,12 @@ func agentToolResults(reply LlmReply) (content str) {
 		if string.ByteLength(input) == 0 {
 			input = "{}"
 		}
+		// string on hot path: the tool name string is passed down to the dispatcher; pass the tool id
 		var output str = toolRegistryExecute(reply.calls[i].name, input)
 		if i > 0 {
 			content = string.Concatenation(content, ",")
 		}
+		// string on hot path: tool results joined by concatenation per call; keep typed result records
 		content = string.Concatenation(content, joinStrings([]str{"{\"type\":\"tool_result\",\"tool_use_id\":", jsonEscapeString(reply.calls[i].id), ",\"content\":", jsonEscapeString(output), "}"}))
 	}
 	content = string.Concatenation(content, "]")
@@ -3236,6 +3264,7 @@ func messageBusPushOutbound(channel str, chatId str, content str) { global gWrap
 	if gWrapperState.oneShot {
 		gWrapperState.transcriptText = joinStrings([]str{gWrapperState.transcriptText, header, "\n", content, "\n"})
 		gWrapperState.oneShotReport = content
+		// string on hot path: error state found by comparing the reply text; have the caller pass a failed flag
 		gWrapperState.oneShotFailed = string.EqualityByByteValue(content, "Sorry, I encountered an error.")
 		return
 	}
@@ -3252,12 +3281,15 @@ func agentProcessMessage(message InboundMessage, toolsJsonText str) { global Mim
 	var systemPrompt str = contextBuildSystemPrompt()
 	systemPrompt = agentTurnContext(systemPrompt, message)
 	var messages []str = sessionHistoryMessages(message.chatId, MimiAgentMaxHistory)
+	// JSON outside the LLM path: the conversation is kept as JSON text between rounds; keep typed message records
+	// and print JSON only in llmRequestBody
 	messages = append(messages, joinStrings([]str{"{\"role\":\"user\",\"content\":", jsonEscapeString(message.content), "}"}))
 
 	var finalText str = ""
 	var iteration i32 = 0
 	var sentWorkingStatus bool = false
 	for iteration < MimiAgentMaxToolIterations {
+		// string on hot path: channel compared as text every round; resolve it to a channel id when the message arrives
 		if !sentWorkingStatus && !string.EqualityByByteValue(message.channel, MimiChannelSystem) {
 			messageBusPushOutbound(message.channel, message.chatId, "\360\237\220\261mimi is working...")
 			sentWorkingStatus = true
@@ -3269,6 +3301,7 @@ func agentProcessMessage(message InboundMessage, toolsJsonText str) { global Mim
 			finalText = reply.text
 			iteration = MimiAgentMaxToolIterations
 		} else {
+			// JSON outside the LLM path: assistant and tool result messages stored as JSON text; append typed records instead
 			messages = append(messages, joinStrings([]str{"{\"role\":\"assistant\",\"content\":", agentAssistantContent(reply), "}"}))
 			messages = append(messages, joinStrings([]str{"{\"role\":\"user\",\"content\":", agentToolResults(reply), "}"}))
 			iteration++

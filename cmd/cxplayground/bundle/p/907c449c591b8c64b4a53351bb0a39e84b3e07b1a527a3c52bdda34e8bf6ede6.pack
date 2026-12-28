@@ -42,6 +42,7 @@ import "sys/string"
 func joinStrings(parts []str) (joined str) {
 	joined = ""
 	for i := 0; i < len(parts); i++ {
+		// string on hot path: each part copies the whole result so far; size the parts once and copy into one buffer
 		joined = string.Concatenation(joined, parts[i])
 	}
 }
@@ -576,6 +577,7 @@ import "sys/string"
 // field count. Anything else means the replay diverged from the recording.
 func tapeNext(kind str, fieldCount i32) (fields []str) { global gWrapperState
 	var found str = tapePeekKind()
+	// string on hot path: (replay) record kind compared as text per wrapper call; parse kinds to an enum when the tape loads
 	if !string.EqualityByByteValue(found, kind) {
 		fatalStop(joinStrings([]str{"tape record ", i32.str(gWrapperState.tapePosition + 1), " is '", found, "', the port asked for '", kind, "'"}))
 	}
@@ -839,11 +841,13 @@ func fileWrite(path str, content str) (written bool) { global gWrapperState, Wra
 package main
 
 import "sys/string"
-import "sys/osproc"
+import "sys/os"
 
 // dirList is the file system wrapper for listing the files of /spiffs, the
 // port of opendir and readdir. SPIFFS is flat, so the names are the file
-// paths below /spiffs in byte order. backendstore listdir lists them live.
+// paths below /spiffs in byte order. A phone cannot start backendstore
+// listdir, so the app build walks spiffs with os.DirectoryList and sorts
+// the paths the way listdir does.
 func dirList() (names []str, found bool) { global gWrapperState, WrapperModeReplay, WrapperModeRecord
 	var listing str = ""
 	if gWrapperState.mode == WrapperModeReplay {
@@ -851,10 +855,50 @@ func dirList() (names []str, found bool) { global gWrapperState, WrapperModeRepl
 		found = string.EqualityByByteValue(fields[2], "ok")
 		listing = fields[3]
 	} else {
-		runError, exitCode, output := osproc.Run(joinStrings([]str{gWrapperState.clientCommand, " listdir -root spiffs"}), 0, 300000, ".")
-		found = runError == 0 && exitCode == 0
+		var paths []str
+		var directories []str = []str{""}
+		found = true
+		for d := 0; d < len(directories); d++ {
+			var directory str = "spiffs"
+			var prefix str = ""
+			if string.ByteLength(directories[d]) > 0 {
+				directory = string.Concatenation("spiffs/", directories[d])
+				prefix = string.Concatenation(directories[d], "/")
+			}
+			entries, listed := os.DirectoryList(directory)
+			if !listed && d == 0 {
+				found = false
+			}
+			var lines []str = splitLines(entries)
+			for e := 0; e < len(lines); e++ {
+				var length i32 = string.ByteLength(lines[e])
+				if string.EqualityByByteValue(string.SubstringByByteRange(lines[e], length - 1, length), "/") {
+					directories = append(directories, string.Concatenation(prefix, string.SubstringByByteRange(lines[e], 0, length - 1)))
+				} else {
+					paths = append(paths, string.Concatenation(prefix, lines[e]))
+				}
+			}
+		}
+		for i := 1; i < len(paths); i++ {
+			var current str = paths[i]
+			var j i32 = i
+			var moving bool = true
+			for moving {
+				if j == 0 {
+					moving = false
+				} else if string.OrderingByByteValue(paths[j - 1], current) <= 0 {
+					moving = false
+				} else {
+					paths[j] = paths[j - 1]
+					j = j - 1
+				}
+			}
+			paths[j] = current
+		}
 		if found {
-			listing = output
+			for p := 0; p < len(paths); p++ {
+				listing = joinStrings([]str{listing, paths[p], "\n"})
+			}
 		}
 		if gWrapperState.mode == WrapperModeRecord {
 			var result str = "failed"
@@ -895,29 +939,14 @@ func clockNow() (epoch i64) { global gWrapperState, WrapperModeReplay, WrapperMo
 }
 package main
 
-import "sys/string"
-import "sys/osproc"
+import "sys/app"
 
-// liveNetPost posts body to url through the backendstore client, since the
-// CX tcp package has no read or write. The client prints the status line
-// and then the response body.
-func liveNetPost(url str, body str) (status i32, reply str) { global gWrapperState
-	status = 0
-	reply = ""
-	if !liveFileWrite("net-request.json", body) {
-		return
-	}
-	var command str = joinStrings([]str{gWrapperState.clientCommand, " post -url ", url, " -body net-request.json"})
-	runError, exitCode, output := osproc.Run(command, 0, 300000, ".")
-	if runError != 0 || exitCode != 0 {
-		return
-	}
-	var newline i32 = string.ByteIndexOfFirstSubstring(output, "\n")
-	if newline < 0 {
-		return
-	}
-	status = string.ParseDecimalI32(string.SubstringByByteRange(output, 0, newline))
-	reply = string.SubstringByByteRange(output, newline + 1, string.ByteLength(output))
+// liveNetPost sends one model request through app.ModelRequest, which the
+// CX Playground app provides: it posts the body to the model backend of its
+// settings. A phone cannot start backendstore post, which the port uses on
+// the PC, and url is the URL the tape records.
+func liveNetPost(url str, body str) (status i32, reply str) {
+	status, reply = app.ModelRequest(body)
 }
 package main
 
@@ -925,6 +954,7 @@ import "sys/string"
 
 // netPost is the network wrapper for one HTTP POST to the model backend.
 // A replay checks that the request is byte for byte the recorded one.
+// The cx-tui build also shows each round with tuiActivityShow.
 func netPost(url str, body str) (status i32, reply str) { global gWrapperState, WrapperModeReplay, WrapperModeRecord
 	if gWrapperState.mode == WrapperModeReplay {
 		var request []str = tapeNext("net-request", 3)
@@ -937,6 +967,7 @@ func netPost(url str, body str) (status i32, reply str) { global gWrapperState, 
 		var response []str = tapeNext("net-reply", 3)
 		status = string.ParseDecimalI32(response[1])
 		reply = response[2]
+		tuiActivityShow(status, reply)
 		return
 	}
 	status, reply = liveNetPost(url, body)
@@ -944,6 +975,7 @@ func netPost(url str, body str) (status i32, reply str) { global gWrapperState, 
 		tapeRecord([]str{"net-request", url, body})
 		tapeRecord([]str{"net-reply", i32.str(status), reply})
 	}
+	tuiActivityShow(status, reply)
 }
 package main
 
@@ -1093,6 +1125,7 @@ func jsonKeyEqualFold(a str, b str) (equal bool) {
 	var upper str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 	var lower str = "abcdefghijklmnopqrstuvwxyz"
 	for i := 0; equal && i < count; i++ {
+		// string on hot path: one byte strings and a table search per key byte; compare byte values, or intern keys to ids
 		var x str = string.SubstringByByteRange(a, i, i + 1)
 		var y str = string.SubstringByByteRange(b, i, i + 1)
 		var xUpper i32 = string.ByteIndexOfFirstSubstring(upper, x)
@@ -1172,6 +1205,7 @@ func jsonEscapeString(s str) (quoted str) {
 	var i i32 = 0
 	for i < count {
 		var code i32 = ui8.i32(bytes[i])
+		// string on hot path: a replacement string per input byte; switch on the byte and write escapes into a byte buffer
 		var replacement str = ""
 		var step i32 = 1
 		if code == 34 {
@@ -2040,6 +2074,7 @@ func jsonItem(tree JsonTree, index i32, name str) (member i32) { global JsonKind
 	}
 	var child i32 = tree.nodes[index].child
 	for child >= 0 {
+		// string on hot path: member lookup by name, case folded per call; resolve known keys to ids when the tree is parsed
 		if jsonKeyEqualFold(tree.nodes[child].key, name) {
 			member = child
 			return
@@ -2467,6 +2502,7 @@ import "sys/string"
 // Port of context_build_system_prompt of agent/context_builder.c.
 func contextBuildSystemPrompt() (prompt str) { global gWrapperState, FemtoTarget, FemtoSoulFile, FemtoUserFile
 	var codeToolLines str = ""
+	// string on hot path: ++code-tools searched as text per message; parse it to two bools in wrapperInit
 	if string.ByteIndexOfFirstSubstring(gWrapperState.codeTools, "run_cx") >= 0 {
 		codeToolLines = "- run_cx: Compile and run CX files on SPIFFS and get their output.\n"
 	}
@@ -2506,6 +2542,7 @@ func sessionAppend(chatId str, role str, content str) (appended bool) {
 		return
 	}
 	var epoch i32 = dateInt32(clockNow())
+	// JSON outside the LLM path: session log line built as JSON; replace with a fixed record (role id, ts, length, content)
 	var line str = joinStrings([]str{"{\"role\":", jsonEscapeString(role), ",\"content\":", jsonEscapeString(content), ",\"ts\":", i32.str(epoch), "}\n"})
 	appended = fileAppend(path, line)
 }
@@ -2541,12 +2578,14 @@ func sessionHistoryMessages(chatId str, maxMessages i32) (messages []str) { glob
 			take = FemtoSessionLineBufferSize - 1
 			portReport(joinStrings([]str{"session ", path, " piece ", i32.str(piece), ": a line longer than ", i32.str(take), " bytes, fgets splits it"}))
 		}
+		// string on hot path: the session file is cut into substrings per message; read length prefixed records
 		var line str = string.SubstringByByteRange(rest, 0, take)
 		rest = string.SubstringByByteRange(rest, take, string.ByteLength(rest))
 		if string.EqualityByByteValue(string.SubstringByByteRange(line, take - 1, take), "\n") {
 			line = string.SubstringByByteRange(line, 0, take - 1)
 		}
 		if string.ByteLength(line) > 0 {
+			// JSON outside the LLM path: session log parsed back from JSON per message; replace with fixed records read by length
 			var tree JsonTree = jsonParse(line, joinStrings([]str{path, " piece ", i32.str(piece)}))
 			if tree.parsed {
 				trees = append(trees, tree)
@@ -2566,6 +2605,7 @@ func sessionHistoryMessages(chatId str, maxMessages i32) (messages []str) { glob
 		var text i32 = jsonItem(tree, tree.root, "content")
 		var entry str = ""
 		if role >= 0 && text >= 0 {
+			// JSON outside the LLM path: role and content looked up by name and escaped again; keep typed history records
 			roleValue, roleString := jsonMemberString(tree, tree.root, "role", true)
 			textValue, textString := jsonMemberString(tree, tree.root, "content", true)
 			if roleString {
@@ -2619,6 +2659,7 @@ func toolDefinitions() (definitions []ToolDefinition) { global gWrapperState
 	definitions = append(definitions, ToolDefinition{name: "cron_remove", description: "Remove a scheduled cron job by its ID.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"job_id\":{\"type\":\"string\",\"description\":\"The 8-character job ID to remove\"}},\"required\":[\"job_id\"]}"})
 	definitions = append(definitions, ToolDefinition{name: "send_message", description: "Send a message immediately to a user via Telegram or WebSocket. Use this to proactively send messages, greetings, notifications, or replies to a specific chat. Do NOT use cron_add for immediate messages — use this tool instead.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"chat_id\":{\"type\":\"string\",\"description\":\"The recipient chat ID (Telegram chat_id or WebSocket client ID)\"},\"message\":{\"type\":\"string\",\"description\":\"The message text to send\"},\"channel\":{\"type\":\"string\",\"description\":\"Delivery channel: 'telegram' or 'websocket'. Defaults to 'telegram' if omitted\"}},\"required\":[\"chat_id\",\"message\"]}"})
 	definitions = append(definitions, ToolDefinition{name: "gpio_control", description: "Control GPIO pins. Actions: 'set' (pin HIGH/LOW), 'read' (read level), 'blink' (blink a single pin), 'sequence' (chase pattern across multiple pins, one lit at a time), 'stop' (stop any running blink/sequence). Only safe pins are allowed.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\",\"description\":\"'set','read','blink','sequence', or 'stop'\"},\"pin\":{\"type\":\"integer\",\"description\":\"GPIO pin number (for set/read/blink)\"},\"pins\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"},\"description\":\"Array of GPIO pins (for sequence)\"},\"level\":{\"type\":\"integer\",\"description\":\"0 or 1 (required for set)\"},\"interval_ms\":{\"type\":\"integer\",\"description\":\"Interval in ms for blink/sequence (default 500 blink, 200 sequence)\"},\"count\":{\"type\":\"integer\",\"description\":\"Number of cycles (0=infinite, default 0)\"}},\"required\":[\"action\"]}"})
+	// string on hot path: ++code-tools searched as text on every call; parse it to two bools in wrapperInit
 	if string.ByteIndexOfFirstSubstring(gWrapperState.codeTools, "run_cx") >= 0 {
 		definitions = append(definitions, ToolDefinition{name: "run_cx", description: "Compile and run CX files with cx and return the exit code, standard output and standard error. The program runs in a copy of /spiffs, so files it writes are discarded.", inputSchemaJson: "{\"type\":\"object\",\"properties\":{\"files\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"CX files to run together, each a path starting with /spiffs/\"},\"args\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Optional arguments for the program\"}},\"required\":[\"files\"]}"})
 	}
@@ -2654,6 +2695,7 @@ func messageBusPushOutbound(channel str, chatId str, content str) { global gWrap
 	if gWrapperState.oneShot {
 		gWrapperState.transcriptText = joinStrings([]str{gWrapperState.transcriptText, header, "\n", content, "\n"})
 		gWrapperState.oneShotReport = content
+		// string on hot path: error state found by comparing the reply text; have the caller pass a failed flag
 		gWrapperState.oneShotFailed = string.EqualityByByteValue(content, "Sorry, I encountered an error.")
 		return
 	}
@@ -2676,6 +2718,7 @@ import "sys/string"
 // reply parser already accepted, so cJSON_Parse cannot fail; input that is
 // not an object has no path, as cJSON_GetObjectItem finds none.
 func toolReadFile(inputJson str) (output str) {
+	// JSON outside the LLM path: tool argument decoding; replace with a typed record (path)
 	var input JsonTree = jsonParse(inputJson, "read_file input")
 	if !input.parsed {
 		output = "Error: invalid JSON input"
@@ -2699,6 +2742,7 @@ import "sys/string"
 
 // Port of tool_write_file_execute of tools/tool_files.c.
 func toolWriteFile(inputJson str) (output str) {
+	// JSON outside the LLM path: tool argument decoding; replace with a typed record (path, content)
 	var input JsonTree = jsonParse(inputJson, "write_file input")
 	if !input.parsed {
 		output = "Error: invalid JSON input"
@@ -2727,6 +2771,7 @@ import "sys/string"
 // Port of tool_edit_file_execute of tools/tool_files.c: replace the first
 // occurrence of old_string, as strstr finds it, and write the file back.
 func toolEditFile(inputJson str) (output str) { global ToolFilesMaxFileSize
+	// JSON outside the LLM path: tool argument decoding; replace with a typed record (path, old, new)
 	var input JsonTree = jsonParse(inputJson, "edit_file input")
 	if !input.parsed {
 		output = "Error: invalid JSON input"
@@ -2773,6 +2818,7 @@ import "sys/string"
 // Port of tool_list_dir_execute of tools/tool_files.c. The C buffer limit on
 // the listing is not ported.
 func toolListDir(inputJson str) (output str) {
+	// JSON outside the LLM path: tool argument decoding; replace with a typed record (prefix, present flag)
 	var input JsonTree = jsonParse(inputJson, "list_dir input")
 	prefix, prefixFound := jsonMemberString(input, input.root, "prefix", false)
 	names, found := dirList()
@@ -2800,6 +2846,7 @@ import "sys/string"
 // Port of tool_send_message_execute of tools/tool_send_message.c. The
 // channel and chat id are cut to the char arrays of femto_msg_t.
 func toolSendMessage(inputJson str) (output str) { global FemtoChannelTelegram, FemtoMessageChannelLength, FemtoMessageChatIdLength
+	// JSON outside the LLM path: tool argument decoding; replace with a typed record (chat id, message, channel id)
 	var input JsonTree = jsonParse(inputJson, "send_message input")
 	if !input.parsed {
 		output = "Error: invalid JSON input"
@@ -2843,21 +2890,78 @@ func toolGetTime(inputJson str) (output str) {
 }
 package main
 
-import "sys/osproc"
+import "sys/compiler"
+import "sys/cxir"
+import "sys/os"
+import "sys/string"
 
-// liveToolRun runs the code tool name through ++tool-command, the
-// backendstore tool command of codingbench, and returns what it prints.
-// The phone build replaces this file with one that compiles in the app.
-func liveToolRun(name str, inputJson str) (output str) { global gWrapperState
-	output = joinStrings([]str{"Error: tool '", name, "' could not run"})
-	if !liveFileWrite("tool-input.json", inputJson) {
+// liveToolRun runs the code tools in the app, which cannot start the
+// backendstore tool command of the PC. run_cx compiles the files with the
+// compiler library and runs the image on the vm. skycoin-cx cannot capture
+// what an image run prints, so the program's output goes to the terminal
+// and the result says so. check needs the task's checks, which the phone
+// does not have.
+func liveToolRun(name str, inputJson str) (output str) { global JsonKindArray, JsonKindString
+	if !string.EqualityByByteValue(name, "run_cx") {
+		output = joinStrings([]str{"Error: tool '", name, "' is not available on the phone, which has no task checks"})
 		return
 	}
-	var command str = joinStrings([]str{gWrapperState.toolCommand, " -name ", name, " -input tool-input.json"})
-	runError, exitCode, printed := osproc.Run(command, 0, 120000, ".")
-	if runError == 0 && exitCode == 0 {
-		output = printed
+	var tree JsonTree = jsonParse(inputJson, "run_cx input")
+	var files i32 = -1
+	if tree.parsed {
+		files = jsonItem(tree, tree.root, "files")
 	}
+	if files < 0 || tree.nodes[files].kind != JsonKindArray || tree.nodes[files].child < 0 {
+		output = "Error: run_cx needs at least one file in files"
+		return
+	}
+	var sourceArray [65536]ui8
+	var nameArray [256]ui8
+	var file i32 = tree.nodes[files].child
+	for file >= 0 {
+		var path str = tree.nodes[file].text
+		var found bool = false
+		var source str = ""
+		if tree.nodes[file].kind == JsonKindString && string.ByteIndexOfFirstSubstring(path, "/spiffs/") == 0 {
+			source, found = os.ReadAllText(liveFilePath(path))
+		}
+		var sourceBytes []ui8 = string.BytesOfString(source)
+		var nameBytes []ui8 = string.BytesOfString(path)
+		if !found || len(sourceBytes) > 65535 || len(nameBytes) > 255 {
+			output = joinStrings([]str{"Error: ", path, " does not exist below /spiffs/ or is longer than 65535 bytes"})
+			return
+		}
+		for i := 0; i < len(sourceBytes); i++ {
+			sourceArray[i] = sourceBytes[i]
+		}
+		for n := 0; n < len(nameBytes); n++ {
+			nameArray[n] = nameBytes[n]
+		}
+		var ordinal i32 = compiler.CxCompilerSourceFileAppend(cxir.CxStringPoolTextAppend(nameArray, len(nameBytes)), sourceArray, len(sourceBytes))
+		file = tree.nodes[file].next
+	}
+	var image i64 = compiler.CxCompilerProgramCompile()
+	var errors i32 = compiler.CxCompilerErrorCountGet()
+	if image <= 0L || errors > 0 {
+		output = "exit code 1\nstdout:\n\nstderr:\n"
+		var message [1024]ui8
+		for e := 0; e < errors; e++ {
+			var length i32 = compiler.CxCompilerErrorMessageRead(e, message)
+			var text str = ""
+			if length > 0 {
+				var textBytes []ui8
+				for b := 0; b < length; b++ {
+					textBytes = append(textBytes, message[b])
+				}
+				text = string.StringOfBytes(textBytes)
+			}
+			output = joinStrings([]str{output, "error: line ", i32.str(compiler.CxCompilerErrorSourceLineGet(e)), ": ", text, "\n"})
+		}
+		return
+	}
+	var code i32 = cxir.CxProgramImageRun(image)
+	var released i32 = cxir.CxProgramImageRelease(image)
+	output = joinStrings([]str{"exit code ", i32.str(code), "\nstdout:\nnot available on the phone, the program printed to the terminal\nstderr:\n"})
 }
 package main
 
@@ -2869,6 +2973,7 @@ import "sys/string"
 func toolRun(name str, inputJson str) (output str) { global gWrapperState, WrapperModeReplay, WrapperModeRecord
 	if gWrapperState.mode == WrapperModeReplay {
 		var fields []str = tapeNext("tool-run", 4)
+		// JSON outside the LLM path: (replay) tool-run record keyed by tool name and JSON input text; key it by tool id and typed arguments
 		if !string.EqualityByByteValue(fields[1], name) || !string.EqualityByByteValue(fields[2], inputJson) {
 			fatalStop(joinStrings([]str{"tool-run of ", name, " ", inputJson, ", the tape has ", fields[1], " ", fields[2]}))
 		}
@@ -2893,8 +2998,11 @@ import "sys/string"
 
 // Port of tool_registry_execute of tools/tool_registry.c.
 func toolRegistryExecute(name str, inputJson str) (output str) {
+	// string on hot path: the tool table is rebuilt for every tool call; build it once at start
 	var definitions []ToolDefinition = toolDefinitions()
 	for i := 0; i < len(definitions); i++ {
+		// string on hot path: tool dispatch by name, a table scan then a compare chain; use a tool id (enum)
+		// resolved once when the reply is decoded
 		if string.EqualityByByteValue(definitions[i].name, name) {
 			if string.EqualityByByteValue(name, "get_current_time") {
 				output = toolGetTime(inputJson)
@@ -2925,6 +3033,7 @@ package main
 type ToolCall struct {
 	id str
 	name str
+	// JSON outside the LLM path: tool arguments kept as JSON text; replace with a typed argument record per tool
 	inputJson str
 }
 package main
@@ -2972,11 +3081,13 @@ import "sys/string"
 // The request body that llm_chat_tools of llm/llm_proxy.c builds and prints
 // with cJSON_PrintUnformatted for the anthropic provider.
 func llmRequestBody(systemPrompt str, messages []str, toolsJsonText str) (body str) { global FemtoModel, FemtoMaxTokens
+	// string on hot path: the system prompt is escaped again every round; escape it once per message and keep it
 	body = joinStrings([]str{"{\"model\":", jsonEscapeString(FemtoModel), ",\"max_tokens\":", i32.str(FemtoMaxTokens), ",\"system\":", jsonEscapeString(systemPrompt), ",\"messages\":["})
 	for i := 0; i < len(messages); i++ {
 		if i > 0 {
 			body = string.Concatenation(body, ",")
 		}
+		// string on hot path: the body grows by concatenation, copying it per message; write into one preallocated buffer
 		body = string.Concatenation(body, messages[i])
 	}
 	body = string.Concatenation(body, "]")
@@ -3006,6 +3117,7 @@ func llmParseReply(response str) (reply LlmReply) { global FemtoMaxToolCalls, Fe
 	reply.succeeded = true
 	stopReason, stopFound := jsonMemberString(tree, tree.root, "stop_reason", true)
 	if stopFound {
+		// string on hot path: stop reason and block types compared as text; decode them to kind enums in the JSON layer
 		reply.toolUse = string.EqualityByByteValue(stopReason, "tool_use")
 	}
 	var content i32 = jsonItem(tree, tree.root, "content")
@@ -3040,6 +3152,7 @@ func llmParseReply(response str) (reply LlmReply) { global FemtoMaxToolCalls, Fe
 			call.inputJson = ""
 			var input i32 = jsonItem(tree, block, "input")
 			if input >= 0 {
+				// JSON outside the LLM path: input printed back to JSON for the tool to parse again; decode typed arguments here once
 				call.inputJson = jsonPrint(tree, input, false)
 			} else {
 				jsonReport(tree.context, "a tool_use without input is sent with {}")
@@ -3068,6 +3181,7 @@ func llmChatTools(systemPrompt str, messages []str, toolsJsonText str) (reply Ll
 		decodeEnd = time.UnixNano()
 	}
 	gWrapperState.metricsRound = gWrapperState.metricsRound + 1
+	// string on hot path: a metrics line is formatted every round; keep i64 fields in a fixed record and format at exit
 	gWrapperState.metricsText = joinStrings([]str{gWrapperState.metricsText, "round\t", i32.str(gWrapperState.metricsRound), "\t", i64.str(networkStart - encodeStart), "\t", i64.str(decodeStart - networkStart), "\t", i64.str(decodeEnd - decodeStart), "\t", i64.str(encodeStart - gWrapperState.metricsLastNano), "\n"})
 	gWrapperState.metricsLastNano = decodeEnd
 }
@@ -3091,6 +3205,7 @@ func agentAssistantContent(reply LlmReply) (content str) {
 		if blockCount > 0 {
 			content = string.Concatenation(content, ",")
 		}
+		// string on hot path: tool_use blocks joined by concatenation per call; keep typed blocks, print once in the request
 		content = string.Concatenation(content, joinStrings([]str{"{\"type\":\"tool_use\",\"id\":", jsonEscapeString(reply.calls[i].id), ",\"name\":", jsonEscapeString(reply.calls[i].name), ",\"input\":", input, "}"}))
 		blockCount++
 	}
@@ -3126,10 +3241,12 @@ func agentToolResults(reply LlmReply) (content str) {
 		if string.ByteLength(input) == 0 {
 			input = "{}"
 		}
+		// string on hot path: the tool name string is passed down to the dispatcher; pass the tool id
 		var output str = toolRegistryExecute(reply.calls[i].name, input)
 		if i > 0 {
 			content = string.Concatenation(content, ",")
 		}
+		// string on hot path: tool results joined by concatenation per call; keep typed result records
 		content = string.Concatenation(content, joinStrings([]str{"{\"type\":\"tool_result\",\"tool_use_id\":", jsonEscapeString(reply.calls[i].id), ",\"content\":", jsonEscapeString(output), "}"}))
 	}
 	content = string.Concatenation(content, "]")
@@ -3143,12 +3260,15 @@ func agentProcessMessage(message InboundMessage, toolsJsonText str) { global Fem
 	var systemPrompt str = contextBuildSystemPrompt()
 	systemPrompt = agentTurnContext(systemPrompt, message)
 	var messages []str = sessionHistoryMessages(message.chatId, FemtoAgentMaxHistory)
+	// JSON outside the LLM path: the conversation is kept as JSON text between rounds; keep typed message records
+	// and print JSON only in llmRequestBody
 	messages = append(messages, joinStrings([]str{"{\"role\":\"user\",\"content\":", jsonEscapeString(message.content), "}"}))
 
 	var finalText str = ""
 	var iteration i32 = 0
 	var sentWorkingStatus bool = false
 	for iteration < FemtoAgentMaxToolIterations {
+		// string on hot path: channel compared as text every round; resolve it to a channel id when the message arrives
 		if !sentWorkingStatus && !string.EqualityByByteValue(message.channel, FemtoChannelSystem) {
 			messageBusPushOutbound(message.channel, message.chatId, "femto is working...")
 			sentWorkingStatus = true
@@ -3160,6 +3280,7 @@ func agentProcessMessage(message InboundMessage, toolsJsonText str) { global Fem
 			finalText = reply.text
 			iteration = FemtoAgentMaxToolIterations
 		} else {
+			// JSON outside the LLM path: assistant and tool result messages stored as JSON text; append typed records instead
 			messages = append(messages, joinStrings([]str{"{\"role\":\"assistant\",\"content\":", agentAssistantContent(reply), "}"}))
 			messages = append(messages, joinStrings([]str{"{\"role\":\"user\",\"content\":", agentToolResults(reply), "}"}))
 			iteration++
@@ -3188,119 +3309,344 @@ func agentLoopRun() {
 }
 package main
 
+// The main of the cx-tui build of femtoclaw. The TUI reads each message
+// from the terminal and hands it to the agent instead of the agent loop
+// reading the inbound file.
 func main() {
 	wrapperInit()
-	agentLoopRun()
+	tuiRun("femtoclaw")
 	wrapperFinish()
+}
+
+// tuiAgentInboundPrefix is the channel and chat id of a typed message, in
+// the inbound line form of inboundNext.
+func tuiAgentInboundPrefix() (prefix str) { global FemtoChannelTelegram
+	prefix = joinStrings([]str{FemtoChannelTelegram, "\t1\t"})
+}
+
+// tuiAgentProcess is one pass of agentLoopRun.
+func tuiAgentProcess(message InboundMessage) {
+	agentProcessMessage(inboundMessageFit(message), toolsJson(toolDefinitions()))
 }
 ; CX app, text form.
 [app]
-name = Femtoclaw replay
-description = Test demo: the femtoclaw CX port replayed from its tape
-kind = console
-entry = 000-configuration-values.cx
+name = Femtoclaw TUI
+description = cx-tui: chat with the femtoclaw agent and run CX programs
+kind = terminal
+entry = 105-main.cx
 
 [args]
-++mode=replay
-++tape=replay-determinism.tape.txt
-inbound	telegram	1001	Hello femto
-file-read	/spiffs/config/SOUL.md	found	You are calm and brief.\n
-file-read	/spiffs/config/USER.md	found	The user is called Sam.\nSam likes "tea" & tabs:\there.\n
-file-read	/spiffs/memory/MEMORY.md	found	# Memory\n- Sam lives in Lisbon.\n
-clock	1795433900
-file-read	/spiffs/memory/261123.md	missing	
-clock	1795433900
-file-read	/spiffs/memory/261122.md	missing	
-clock	1795433900
-file-read	/spiffs/memory/261121.md	missing	
-dir-list	/spiffs	ok	config/SOUL.md\nconfig/USER.md\nmemory/MEMORY.md\nnotes.md\nsessions/.keep\n
-file-read	/spiffs/sessions/tg_1001.jsonl	missing	
-net-request	http://127.0.0.1:18080/v1/messages	{"model":"claude-opus-4-5","max_tokens":4096,"system":"# FemtoClaw\\n\\nYou are FemtoClaw, a personal AI assistant running on an esp32s3 device.\\nYou communicate through Telegram and WebSocket.\\n\\nAlways respond in English unless the user explicitly writes in another language.\\nBe helpful, accurate, and concise.\\n\\n## Available Tools\\nYou have access to the following tools:\\n- web_search: Search the web for current information. Use this when you need up-to-date facts, news, weather, or anything beyond your training data.\\n- get_current_time: Get the current date and time with unix epoch. You do NOT have an internal clock — always use this tool when you need to know the time or date. The result includes epoch=<unix_timestamp> which you can use for cron_add at_epoch calculations.\\n- read_file: Read a file from SPIFFS (path must start with /spiffs/).\\n- write_file: Write/overwrite a file on SPIFFS.\\n- edit_file: Find-and-replace edit a file on SPIFFS.\\n- list_dir: List files on SPIFFS, optionally filter by prefix.\\n- cron_add: Schedule a recurring or one-shot task. The message will trigger an agent turn when the job fires.\\n- cron_list: List all scheduled cron jobs.\\n- cron_remove: Remove a scheduled cron job by ID.\\n- send_message: Send a message immediately to a Telegram chat or WebSocket client. Use this for instant delivery instead of cron_add.\\n- gpio_control: Control GPIO pins. Actions: 'set' (pin + level 0/1), 'read' (pin), 'blink' (pin + interval_ms + count), 'sequence' (pins array + interval_ms + count — one LED lit at a time, moving across pins), 'stop' (stop any running animation). count=0 means infinite. Only safe pins are allowed.\\n\\nWhen using cron_add for Telegram delivery, always set channel='telegram' and a valid numeric chat_id.\\nTo schedule at a specific time: call get_current_time first, then compute the target epoch.\\nFor one-shot: use schedule_type='at' with at_epoch=target_epoch.\\nFor daily recurring: use schedule_type='every', interval_s=86400, and start_at=next_target_epoch.\\nExample: for 'daily at 6 AM' when epoch=1740835800 (10 PM), next 6 AM is epoch+28800 → start_at=1740864600, interval_s=86400.\\n\\nUse tools when needed. Provide your final answer as text after using tools.\\n\\n## Memory\\nYou have persistent memory stored on local flash:\\n- Long-term memory: /spiffs/memory/MEMORY.md\\n- Daily notes: /spiffs/memory/daily/<yymmdd>.md\\n\\nIMPORTANT: Actively use memory to remember things across conversations.\\n- When you learn something new about the user (name, preferences, habits, context), write it to MEMORY.md.\\n- When something noteworthy happens in a conversation, append it to today's daily note.\\n- Always read_file MEMORY.md before writing, so you can edit_file to update without losing existing content.\\n- Use get_current_time to know today's date before writing daily notes.\\n- Keep MEMORY.md concise and organized — summarize, don't dump raw conversation.\\n- You should proactively save memory without being asked. If the user tells you their name, preferences, or important facts, persist them immediately.\\n\\n## Skills\\nSkills are specialized instruction files stored in /spiffs/skills/.\\nWhen a task matches a skill, read the full skill file for detailed instructions.\\nYou can create new skills using write_file to /spiffs/skills/<name>.md.\\n\\n## Personality\\n\\nYou are calm and brief.\\n\\n## User Info\\n\\nThe user is called Sam.\\nSam likes \\"tea\\" & tabs:\\there.\\n\\n## Long-term Memory\\n\\n# Memory\\n- Sam lives in Lisbon.\\n\\n\\n## Current Turn Context\\n- source_channel: telegram\\n- source_chat_id: 1001\\n- If using cron_add for Telegram in this turn, set channel='telegram' and chat_id to source_chat_id.\\n- Never use chat_id 'cron' for Telegram messages.\\n","messages":[{"role":"user","content":"Hello femto"}],"tools":[{"name":"web_search","description":"Search the web for current information. Use this when you need up-to-date facts, news, weather, or anything beyond your training data.","input_schema":{"type":"object","properties":{"query":{"type":"string","description":"The search query"}},"required":["query"]}},{"name":"get_current_time","description":"Get the current date and time. Also sets the system clock. Call this when you need to know what time or date it is.","input_schema":{"type":"object","properties":{},"required":[]}},{"name":"read_file","description":"Read a file from SPIFFS storage. Path must start with /spiffs/.","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path starting with /spiffs/"}},"required":["path"]}},{"name":"write_file","description":"Write or overwrite a file on SPIFFS storage. Path must start with /spiffs/.","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path starting with /spiffs/"},"content":{"type":"string","description":"File content to write"}},"required":["path","content"]}},{"name":"edit_file","description":"Find and replace text in a file on SPIFFS. Replaces first occurrence of old_string with new_string.","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path starting with /spiffs/"},"old_string":{"type":"string","description":"Text to find"},"new_string":{"type":"string","description":"Replacement text"}},"required":["path","old_string","new_string"]}},{"name":"list_dir","description":"List files on SPIFFS storage, optionally filtered by path prefix.","input_schema":{"type":"object","properties":{"prefix":{"type":"string","description":"Optional path prefix filter, e.g. /spiffs/memory/"}},"required":[]}},{"name":"cron_add","description":"Schedule a recurring or one-shot task. The message will trigger an agent turn when the job fires.","input_schema":{"type":"object","properties":{"name":{"type":"string","description":"Short name for the job"},"schedule_type":{"type":"string","description":"'every' for recurring interval or 'at' for one-shot at a unix timestamp"},"interval_s":{"type":"integer","description":"Interval in seconds (required for 'every')"},"start_at":{"type":"integer","description":"Unix epoch to anchor the first run (optional, for 'every'). E.g. for 'daily at 6 AM', set start_at to the next 6 AM epoch and interval_s to 86400"},"at_epoch":{"type":"integer","description":"Unix timestamp to fire at (required for 'at')"},"message":{"type":"string","description":"Message to inject when the job fires, triggering an agent turn"},"channel":{"type":"string","description":"Optional reply channel (e.g. 'telegram'). If omitted, current turn channel is used when available"},"chat_id":{"type":"string","description":"Optional reply chat_id. Required when channel='telegram'. If omitted during a Telegram turn, current chat_id is used"}},"required":["name","schedule_type","message"]}},{"name":"cron_list","description":"List all scheduled cron jobs with their status, schedule, and IDs.","input_schema":{"type":"object","properties":{},"required":[]}},{"name":"cron_remove","description":"Remove a scheduled cron job by its ID.","input_schema":{"type":"object","properties":{"job_id":{"type":"string","description":"The 8-character job ID to remove"}},"required":["job_id"]}},{"name":"send_message","description":"Send a message immediately to a user via Telegram or WebSocket. Use this to proactively send messages, greetings, notifications, or replies to a specific chat. Do NOT use cron_add for immediate messages — use this tool instead.","input_schema":{"type":"object","properties":{"chat_id":{"type":"string","description":"The recipient chat ID (Telegram chat_id or WebSocket client ID)"},"message":{"type":"string","description":"The message text to send"},"channel":{"type":"string","description":"Delivery channel: 'telegram' or 'websocket'. Defaults to 'telegram' if omitted"}},"required":["chat_id","message"]}},{"name":"gpio_control","description":"Control GPIO pins. Actions: 'set' (pin HIGH/LOW), 'read' (read level), 'blink' (blink a single pin), 'sequence' (chase pattern across multiple pins, one lit at a time), 'stop' (stop any running blink/sequence). Only safe pins are allowed.","input_schema":{"type":"object","properties":{"action":{"type":"string","description":"'set','read','blink','sequence', or 'stop'"},"pin":{"type":"integer","description":"GPIO pin number (for set/read/blink)"},"pins":{"type":"array","items":{"type":"integer"},"description":"Array of GPIO pins (for sequence)"},"level":{"type":"integer","description":"0 or 1 (required for set)"},"interval_ms":{"type":"integer","description":"Interval in ms for blink/sequence (default 500 blink, 200 sequence)"},"count":{"type":"integer","description":"Number of cycles (0=infinite, default 0)"}},"required":["action"]}}]}
-net-reply	200	{"id":"msg_stub_94ee7643f647","type":"message","role":"assistant","model":"claude-opus-4-5","content":[{"type":"text","text":"Stub 94ee7643f647: you said \\"Hello femto\\". I see 1 message(s) in this conversation."}],"stop_reason":"end_turn"}
-clock	1795433902
-file-append	/spiffs/sessions/tg_1001.jsonl	{"role":"user","content":"Hello femto","ts":1795433902}\n
-clock	1795433902
-file-append	/spiffs/sessions/tg_1001.jsonl	{"role":"assistant","content":"Stub 94ee7643f647: you said \\"Hello femto\\". I see 1 message(s) in this conversation.","ts":1795433902}\n
-inbound	telegram	1001	What time is it?
-file-read	/spiffs/config/SOUL.md	found	You are calm and brief.\n
-file-read	/spiffs/config/USER.md	found	The user is called Sam.\nSam likes "tea" & tabs:\there.\n
-file-read	/spiffs/memory/MEMORY.md	found	# Memory\n- Sam lives in Lisbon.\n
-clock	1795433902
-file-read	/spiffs/memory/261123.md	missing	
-clock	1795433902
-file-read	/spiffs/memory/261122.md	missing	
-clock	1795433902
-file-read	/spiffs/memory/261121.md	missing	
-dir-list	/spiffs	ok	config/SOUL.md\nconfig/USER.md\nmemory/MEMORY.md\nnotes.md\nsessions/.keep\nsessions/tg_1001.jsonl\n
-file-read	/spiffs/sessions/tg_1001.jsonl	found	{"role":"user","content":"Hello femto","ts":1795433902}\n{"role":"assistant","content":"Stub 94ee7643f647: you said \\"Hello femto\\". I see 1 message(s) in this conversation.","ts":1795433902}\n
-net-request	http://127.0.0.1:18080/v1/messages	{"model":"claude-opus-4-5","max_tokens":4096,"system":"# FemtoClaw\\n\\nYou are FemtoClaw, a personal AI assistant running on an esp32s3 device.\\nYou communicate through Telegram and WebSocket.\\n\\nAlways respond in English unless the user explicitly writes in another language.\\nBe helpful, accurate, and concise.\\n\\n## Available Tools\\nYou have access to the following tools:\\n- web_search: Search the web for current information. Use this when you need up-to-date facts, news, weather, or anything beyond your training data.\\n- get_current_time: Get the current date and time with unix epoch. You do NOT have an internal clock — always use this tool when you need to know the time or date. The result includes epoch=<unix_timestamp> which you can use for cron_add at_epoch calculations.\\n- read_file: Read a file from SPIFFS (path must start with /spiffs/).\\n- write_file: Write/overwrite a file on SPIFFS.\\n- edit_file: Find-and-replace edit a file on SPIFFS.\\n- list_dir: List files on SPIFFS, optionally filter by prefix.\\n- cron_add: Schedule a recurring or one-shot task. The message will trigger an agent turn when the job fires.\\n- cron_list: List all scheduled cron jobs.\\n- cron_remove: Remove a scheduled cron job by ID.\\n- send_message: Send a message immediately to a Telegram chat or WebSocket client. Use this for instant delivery instead of cron_add.\\n- gpio_control: Control GPIO pins. Actions: 'set' (pin + level 0/1), 'read' (pin), 'blink' (pin + interval_ms + count), 'sequence' (pins array + interval_ms + count — one LED lit at a time, moving across pins), 'stop' (stop any running animation). count=0 means infinite. Only safe pins are allowed.\\n\\nWhen using cron_add for Telegram delivery, always set channel='telegram' and a valid numeric chat_id.\\nTo schedule at a specific time: call get_current_time first, then compute the target epoch.\\nFor one-shot: use schedule_type='at' with at_epoch=target_epoch.\\nFor daily recurring: use schedule_type='every', interval_s=86400, and start_at=next_target_epoch.\\nExample: for 'daily at 6 AM' when epoch=1740835800 (10 PM), next 6 AM is epoch+28800 → start_at=1740864600, interval_s=86400.\\n\\nUse tools when needed. Provide your final answer as text after using tools.\\n\\n## Memory\\nYou have persistent memory stored on local flash:\\n- Long-term memory: /spiffs/memory/MEMORY.md\\n- Daily notes: /spiffs/memory/daily/<yymmdd>.md\\n\\nIMPORTANT: Actively use memory to remember things across conversations.\\n- When you learn something new about the user (name, preferences, habits, context), write it to MEMORY.md.\\n- When something noteworthy happens in a conversation, append it to today's daily note.\\n- Always read_file MEMORY.md before writing, so you can edit_file to update without losing existing content.\\n- Use get_current_time to know today's date before writing daily notes.\\n- Keep MEMORY.md concise and organized — summarize, don't dump raw conversation.\\n- You should proactively save memory without being asked. If the user tells you their name, preferences, or important facts, persist them immediately.\\n\\n## Skills\\nSkills are specialized instruction files stored in /spiffs/skills/.\\nWhen a task matches a skill, read the full skill file for detailed instructions.\\nYou can create new skills using write_file to /spiffs/skills/<name>.md.\\n\\n## Personality\\n\\nYou are calm and brief.\\n\\n## User Info\\n\\nThe user is called Sam.\\nSam likes \\"tea\\" & tabs:\\there.\\n\\n## Long-term Memory\\n\\n# Memory\\n- Sam lives in Lisbon.\\n\\n\\n## Current Turn Context\\n- source_channel: telegram\\n- source_chat_id: 1001\\n- If using cron_add for Telegram in this turn, set channel='telegram' and chat_id to source_chat_id.\\n- Never use chat_id 'cron' for Telegram messages.\\n","messages":[{"role":"user","content":"Hello femto"},{"role":"assistant","content":"Stub 94ee7643f647: you said \\"Hello femto\\". I see 1 message(s) in this conversation."},{"role":"user","content":"What time is it?"}],"tools":[{"name":"web_search","description":"Search the web for current information. Use this when you need up-to-date facts, news, weather, or anything beyond your training data.","input_schema":{"type":"object","properties":{"query":{"type":"string","description":"The search query"}},"required":["query"]}},{"name":"get_current_time","description":"Get the current date and time. Also sets the system clock. Call this when you need to know what time or date it is.","input_schema":{"type":"object","properties":{},"required":[]}},{"name":"read_file","description":"Read a file from SPIFFS storage. Path must start with /spiffs/.","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path starting with /spiffs/"}},"required":["path"]}},{"name":"write_file","description":"Write or overwrite a file on SPIFFS storage. Path must start with /spiffs/.","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path starting with /spiffs/"},"content":{"type":"string","description":"File content to write"}},"required":["path","content"]}},{"name":"edit_file","description":"Find and replace text in a file on SPIFFS. Replaces first occurrence of old_string with new_string.","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path starting with /spiffs/"},"old_string":{"type":"string","description":"Text to find"},"new_string":{"type":"string","description":"Replacement text"}},"required":["path","old_string","new_string"]}},{"name":"list_dir","description":"List files on SPIFFS storage, optionally filtered by path prefix.","input_schema":{"type":"object","properties":{"prefix":{"type":"string","description":"Optional path prefix filter, e.g. /spiffs/memory/"}},"required":[]}},{"name":"cron_add","description":"Schedule a recurring or one-shot task. The message will trigger an agent turn when the job fires.","input_schema":{"type":"object","properties":{"name":{"type":"string","description":"Short name for the job"},"schedule_type":{"type":"string","description":"'every' for recurring interval or 'at' for one-shot at a unix timestamp"},"interval_s":{"type":"integer","description":"Interval in seconds (required for 'every')"},"start_at":{"type":"integer","description":"Unix epoch to anchor the first run (optional, for 'every'). E.g. for 'daily at 6 AM', set start_at to the next 6 AM epoch and interval_s to 86400"},"at_epoch":{"type":"integer","description":"Unix timestamp to fire at (required for 'at')"},"message":{"type":"string","description":"Message to inject when the job fires, triggering an agent turn"},"channel":{"type":"string","description":"Optional reply channel (e.g. 'telegram'). If omitted, current turn channel is used when available"},"chat_id":{"type":"string","description":"Optional reply chat_id. Required when channel='telegram'. If omitted during a Telegram turn, current chat_id is used"}},"required":["name","schedule_type","message"]}},{"name":"cron_list","description":"List all scheduled cron jobs with their status, schedule, and IDs.","input_schema":{"type":"object","properties":{},"required":[]}},{"name":"cron_remove","description":"Remove a scheduled cron job by its ID.","input_schema":{"type":"object","properties":{"job_id":{"type":"string","description":"The 8-character job ID to remove"}},"required":["job_id"]}},{"name":"send_message","description":"Send a message immediately to a user via Telegram or WebSocket. Use this to proactively send messages, greetings, notifications, or replies to a specific chat. Do NOT use cron_add for immediate messages — use this tool instead.","input_schema":{"type":"object","properties":{"chat_id":{"type":"string","description":"The recipient chat ID (Telegram chat_id or WebSocket client ID)"},"message":{"type":"string","description":"The message text to send"},"channel":{"type":"string","description":"Delivery channel: 'telegram' or 'websocket'. Defaults to 'telegram' if omitted"}},"required":["chat_id","message"]}},{"name":"gpio_control","description":"Control GPIO pins. Actions: 'set' (pin HIGH/LOW), 'read' (read level), 'blink' (blink a single pin), 'sequence' (chase pattern across multiple pins, one lit at a time), 'stop' (stop any running blink/sequence). Only safe pins are allowed.","input_schema":{"type":"object","properties":{"action":{"type":"string","description":"'set','read','blink','sequence', or 'stop'"},"pin":{"type":"integer","description":"GPIO pin number (for set/read/blink)"},"pins":{"type":"array","items":{"type":"integer"},"description":"Array of GPIO pins (for sequence)"},"level":{"type":"integer","description":"0 or 1 (required for set)"},"interval_ms":{"type":"integer","description":"Interval in ms for blink/sequence (default 500 blink, 200 sequence)"},"count":{"type":"integer","description":"Number of cycles (0=infinite, default 0)"}},"required":["action"]}}]}
-net-reply	200	{"id":"msg_stub_4a08100449c0","type":"message","role":"assistant","model":"claude-opus-4-5","content":[{"type":"text","text":"Let me check."},{"type":"tool_use","id":"toolu_4a08100449c0_time","name":"get_current_time","input":{}}],"stop_reason":"tool_use"}
-clock	1795433902
-net-request	http://127.0.0.1:18080/v1/messages	{"model":"claude-opus-4-5","max_tokens":4096,"system":"# FemtoClaw\\n\\nYou are FemtoClaw, a personal AI assistant running on an esp32s3 device.\\nYou communicate through Telegram and WebSocket.\\n\\nAlways respond in English unless the user explicitly writes in another language.\\nBe helpful, accurate, and concise.\\n\\n## Available Tools\\nYou have access to the following tools:\\n- web_search: Search the web for current information. Use this when you need up-to-date facts, news, weather, or anything beyond your training data.\\n- get_current_time: Get the current date and time with unix epoch. You do NOT have an internal clock — always use this tool when you need to know the time or date. The result includes epoch=<unix_timestamp> which you can use for cron_add at_epoch calculations.\\n- read_file: Read a file from SPIFFS (path must start with /spiffs/).\\n- write_file: Write/overwrite a file on SPIFFS.\\n- edit_file: Find-and-replace edit a file on SPIFFS.\\n- list_dir: List files on SPIFFS, optionally filter by prefix.\\n- cron_add: Schedule a recurring or one-shot task. The message will trigger an agent turn when the job fires.\\n- cron_list: List all scheduled cron jobs.\\n- cron_remove: Remove a scheduled cron job by ID.\\n- send_message: Send a message immediately to a Telegram chat or WebSocket client. Use this for instant delivery instead of cron_add.\\n- gpio_control: Control GPIO pins. Actions: 'set' (pin + level 0/1), 'read' (pin), 'blink' (pin + interval_ms + count), 'sequence' (pins array + interval_ms + count — one LED lit at a time, moving across pins), 'stop' (stop any running animation). count=0 means infinite. Only safe pins are allowed.\\n\\nWhen using cron_add for Telegram delivery, always set channel='telegram' and a valid numeric chat_id.\\nTo schedule at a specific time: call get_current_time first, then compute the target epoch.\\nFor one-shot: use schedule_type='at' with at_epoch=target_epoch.\\nFor daily recurring: use schedule_type='every', interval_s=86400, and start_at=next_target_epoch.\\nExample: for 'daily at 6 AM' when epoch=1740835800 (10 PM), next 6 AM is epoch+28800 → start_at=1740864600, interval_s=86400.\\n\\nUse tools when needed. Provide your final answer as text after using tools.\\n\\n## Memory\\nYou have persistent memory stored on local flash:\\n- Long-term memory: /spiffs/memory/MEMORY.md\\n- Daily notes: /spiffs/memory/daily/<yymmdd>.md\\n\\nIMPORTANT: Actively use memory to remember things across conversations.\\n- When you learn something new about the user (name, preferences, habits, context), write it to MEMORY.md.\\n- When something noteworthy happens in a conversation, append it to today's daily note.\\n- Always read_file MEMORY.md before writing, so you can edit_file to update without losing existing content.\\n- Use get_current_time to know today's date before writing daily notes.\\n- Keep MEMORY.md concise and organized — summarize, don't dump raw conversation.\\n- You should proactively save memory without being asked. If the user tells you their name, preferences, or important facts, persist them immediately.\\n\\n## Skills\\nSkills are specialized instruction files stored in /spiffs/skills/.\\nWhen a task matches a skill, read the full skill file for detailed instructions.\\nYou can create new skills using write_file to /spiffs/skills/<name>.md.\\n\\n## Personality\\n\\nYou are calm and brief.\\n\\n## User Info\\n\\nThe user is called Sam.\\nSam likes \\"tea\\" & tabs:\\there.\\n\\n## Long-term Memory\\n\\n# Memory\\n- Sam lives in Lisbon.\\n\\n\\n## Current Turn Context\\n- source_channel: telegram\\n- source_chat_id: 1001\\n- If using cron_add for Telegram in this turn, set channel='telegram' and chat_id to source_chat_id.\\n- Never use chat_id 'cron' for Telegram messages.\\n","messages":[{"role":"user","content":"Hello femto"},{"role":"assistant","content":"Stub 94ee7643f647: you said \\"Hello femto\\". I see 1 message(s) in this conversation."},{"role":"user","content":"What time is it?"},{"role":"assistant","content":[{"type":"text","text":"Let me check."},{"type":"tool_use","id":"toolu_4a08100449c0_time","name":"get_current_time","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_4a08100449c0_time","content":"261123 113822 | epoch=1795433902"}]}],"tools":[{"name":"web_search","description":"Search the web for current information. Use this when you need up-to-date facts, news, weather, or anything beyond your training data.","input_schema":{"type":"object","properties":{"query":{"type":"string","description":"The search query"}},"required":["query"]}},{"name":"get_current_time","description":"Get the current date and time. Also sets the system clock. Call this when you need to know what time or date it is.","input_schema":{"type":"object","properties":{},"required":[]}},{"name":"read_file","description":"Read a file from SPIFFS storage. Path must start with /spiffs/.","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path starting with /spiffs/"}},"required":["path"]}},{"name":"write_file","description":"Write or overwrite a file on SPIFFS storage. Path must start with /spiffs/.","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path starting with /spiffs/"},"content":{"type":"string","description":"File content to write"}},"required":["path","content"]}},{"name":"edit_file","description":"Find and replace text in a file on SPIFFS. Replaces first occurrence of old_string with new_string.","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path starting with /spiffs/"},"old_string":{"type":"string","description":"Text to find"},"new_string":{"type":"string","description":"Replacement text"}},"required":["path","old_string","new_string"]}},{"name":"list_dir","description":"List files on SPIFFS storage, optionally filtered by path prefix.","input_schema":{"type":"object","properties":{"prefix":{"type":"string","description":"Optional path prefix filter, e.g. /spiffs/memory/"}},"required":[]}},{"name":"cron_add","description":"Schedule a recurring or one-shot task. The message will trigger an agent turn when the job fires.","input_schema":{"type":"object","properties":{"name":{"type":"string","description":"Short name for the job"},"schedule_type":{"type":"string","description":"'every' for recurring interval or 'at' for one-shot at a unix timestamp"},"interval_s":{"type":"integer","description":"Interval in seconds (required for 'every')"},"start_at":{"type":"integer","description":"Unix epoch to anchor the first run (optional, for 'every'). E.g. for 'daily at 6 AM', set start_at to the next 6 AM epoch and interval_s to 86400"},"at_epoch":{"type":"integer","description":"Unix timestamp to fire at (required for 'at')"},"message":{"type":"string","description":"Message to inject when the job fires, triggering an agent turn"},"channel":{"type":"string","description":"Optional reply channel (e.g. 'telegram'). If omitted, current turn channel is used when available"},"chat_id":{"type":"string","description":"Optional reply chat_id. Required when channel='telegram'. If omitted during a Telegram turn, current chat_id is used"}},"required":["name","schedule_type","message"]}},{"name":"cron_list","description":"List all scheduled cron jobs with their status, schedule, and IDs.","input_schema":{"type":"object","properties":{},"required":[]}},{"name":"cron_remove","description":"Remove a scheduled cron job by its ID.","input_schema":{"type":"object","properties":{"job_id":{"type":"string","description":"The 8-character job ID to remove"}},"required":["job_id"]}},{"name":"send_message","description":"Send a message immediately to a user via Telegram or WebSocket. Use this to proactively send messages, greetings, notifications, or replies to a specific chat. Do NOT use cron_add for immediate messages — use this tool instead.","input_schema":{"type":"object","properties":{"chat_id":{"type":"string","description":"The recipient chat ID (Telegram chat_id or WebSocket client ID)"},"message":{"type":"string","description":"The message text to send"},"channel":{"type":"string","description":"Delivery channel: 'telegram' or 'websocket'. Defaults to 'telegram' if omitted"}},"required":["chat_id","message"]}},{"name":"gpio_control","description":"Control GPIO pins. Actions: 'set' (pin HIGH/LOW), 'read' (read level), 'blink' (blink a single pin), 'sequence' (chase pattern across multiple pins, one lit at a time), 'stop' (stop any running blink/sequence). Only safe pins are allowed.","input_schema":{"type":"object","properties":{"action":{"type":"string","description":"'set','read','blink','sequence', or 'stop'"},"pin":{"type":"integer","description":"GPIO pin number (for set/read/blink)"},"pins":{"type":"array","items":{"type":"integer"},"description":"Array of GPIO pins (for sequence)"},"level":{"type":"integer","description":"0 or 1 (required for set)"},"interval_ms":{"type":"integer","description":"Interval in ms for blink/sequence (default 500 blink, 200 sequence)"},"count":{"type":"integer","description":"Number of cycles (0=infinite, default 0)"}},"required":["action"]}}]}
-net-reply	200	{"id":"msg_stub_32532397c183","type":"message","role":"assistant","model":"claude-opus-4-5","content":[{"type":"text","text":"Stub 32532397c183: the tools returned 1 result(s):\\n261123 113822 | epoch=1795433902"}],"stop_reason":"end_turn"}
-clock	1795433903
-file-append	/spiffs/sessions/tg_1001.jsonl	{"role":"user","content":"What time is it?","ts":1795433903}\n
-clock	1795433903
-file-append	/spiffs/sessions/tg_1001.jsonl	{"role":"assistant","content":"Stub 32532397c183: the tools returned 1 result(s):\\n261123 113822 | epoch=1795433902","ts":1795433903}\n
-inbound	telegram	1001	Please read /spiffs/notes.md
-file-read	/spiffs/config/SOUL.md	found	You are calm and brief.\n
-file-read	/spiffs/config/USER.md	found	The user is called Sam.\nSam likes "tea" & tabs:\there.\n
-file-read	/spiffs/memory/MEMORY.md	found	# Memory\n- Sam lives in Lisbon.\n
-clock	1795433903
-file-read	/spiffs/memory/261123.md	missing	
-clock	1795433903
-file-read	/spiffs/memory/261122.md	missing	
-clock	1795433903
-file-read	/spiffs/memory/261121.md	missing	
-dir-list	/spiffs	ok	config/SOUL.md\nconfig/USER.md\nmemory/MEMORY.md\nnotes.md\nsessions/.keep\nsessions/tg_1001.jsonl\n
-file-read	/spiffs/sessions/tg_1001.jsonl	found	{"role":"user","content":"Hello femto","ts":1795433902}\n{"role":"assistant","content":"Stub 94ee7643f647: you said \\"Hello femto\\". I see 1 message(s) in this conversation.","ts":1795433902}\n{"role":"user","content":"What time is it?","ts":1795433903}\n{"role":"assistant","content":"Stub 32532397c183: the tools returned 1 result(s):\\n261123 113822 | epoch=1795433902","ts":1795433903}\n
-net-request	http://127.0.0.1:18080/v1/messages	{"model":"claude-opus-4-5","max_tokens":4096,"system":"# FemtoClaw\\n\\nYou are FemtoClaw, a personal AI assistant running on an esp32s3 device.\\nYou communicate through Telegram and WebSocket.\\n\\nAlways respond in English unless the user explicitly writes in another language.\\nBe helpful, accurate, and concise.\\n\\n## Available Tools\\nYou have access to the following tools:\\n- web_search: Search the web for current information. Use this when you need up-to-date facts, news, weather, or anything beyond your training data.\\n- get_current_time: Get the current date and time with unix epoch. You do NOT have an internal clock — always use this tool when you need to know the time or date. The result includes epoch=<unix_timestamp> which you can use for cron_add at_epoch calculations.\\n- read_file: Read a file from SPIFFS (path must start with /spiffs/).\\n- write_file: Write/overwrite a file on SPIFFS.\\n- edit_file: Find-and-replace edit a file on SPIFFS.\\n- list_dir: List files on SPIFFS, optionally filter by prefix.\\n- cron_add: Schedule a recurring or one-shot task. The message will trigger an agent turn when the job fires.\\n- cron_list: List all scheduled cron jobs.\\n- cron_remove: Remove a scheduled cron job by ID.\\n- send_message: Send a message immediately to a Telegram chat or WebSocket client. Use this for instant delivery instead of cron_add.\\n- gpio_control: Control GPIO pins. Actions: 'set' (pin + level 0/1), 'read' (pin), 'blink' (pin + interval_ms + count), 'sequence' (pins array + interval_ms + count — one LED lit at a time, moving across pins), 'stop' (stop any running animation). count=0 means infinite. Only safe pins are allowed.\\n\\nWhen using cron_add for Telegram delivery, always set channel='telegram' and a valid numeric chat_id.\\nTo schedule at a specific time: call get_current_time first, then compute the target epoch.\\nFor one-shot: use schedule_type='at' with at_epoch=target_epoch.\\nFor daily recurring: use schedule_type='every', interval_s=86400, and start_at=next_target_epoch.\\nExample: for 'daily at 6 AM' when epoch=1740835800 (10 PM), next 6 AM is epoch+28800 → start_at=1740864600, interval_s=86400.\\n\\nUse tools when needed. Provide your final answer as text after using tools.\\n\\n## Memory\\nYou have persistent memory stored on local flash:\\n- Long-term memory: /spiffs/memory/MEMORY.md\\n- Daily notes: /spiffs/memory/daily/<yymmdd>.md\\n\\nIMPORTANT: Actively use memory to remember things across conversations.\\n- When you learn something new about the user (name, preferences, habits, context), write it to MEMORY.md.\\n- When something noteworthy happens in a conversation, append it to today's daily note.\\n- Always read_file MEMORY.md before writing, so you can edit_file to update without losing existing content.\\n- Use get_current_time to know today's date before writing daily notes.\\n- Keep MEMORY.md concise and organized — summarize, don't dump raw conversation.\\n- You should proactively save memory without being asked. If the user tells you their name, preferences, or important facts, persist them immediately.\\n\\n## Skills\\nSkills are specialized instruction files stored in /spiffs/skills/.\\nWhen a task matches a skill, read the full skill file for detailed instructions.\\nYou can create new skills using write_file to /spiffs/skills/<name>.md.\\n\\n## Personality\\n\\nYou are calm and brief.\\n\\n## User Info\\n\\nThe user is called Sam.\\nSam likes \\"tea\\" & tabs:\\there.\\n\\n## Long-term Memory\\n\\n# Memory\\n- Sam lives in Lisbon.\\n\\n\\n## Current Turn Context\\n- source_channel: telegram\\n- source_chat_id: 1001\\n- If using cron_add for Telegram in this turn, set channel='telegram' and chat_id to source_chat_id.\\n- Never use chat_id 'cron' for Telegram messages.\\n","messages":[{"role":"user","content":"Hello femto"},{"role":"assistant","content":"Stub 94ee7643f647: you said \\"Hello femto\\". I see 1 message(s) in this conversation."},{"role":"user","content":"What time is it?"},{"role":"assistant","content":"Stub 32532397c183: the tools returned 1 result(s):\\n261123 113822 | epoch=1795433902"},{"role":"user","content":"Please read /spiffs/notes.md"}],"tools":[{"name":"web_search","description":"Search the web for current information. Use this when you need up-to-date facts, news, weather, or anything beyond your training data.","input_schema":{"type":"object","properties":{"query":{"type":"string","description":"The search query"}},"required":["query"]}},{"name":"get_current_time","description":"Get the current date and time. Also sets the system clock. Call this when you need to know what time or date it is.","input_schema":{"type":"object","properties":{},"required":[]}},{"name":"read_file","description":"Read a file from SPIFFS storage. Path must start with /spiffs/.","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path starting with /spiffs/"}},"required":["path"]}},{"name":"write_file","description":"Write or overwrite a file on SPIFFS storage. Path must start with /spiffs/.","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path starting with /spiffs/"},"content":{"type":"string","description":"File content to write"}},"required":["path","content"]}},{"name":"edit_file","description":"Find and replace text in a file on SPIFFS. Replaces first occurrence of old_string with new_string.","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path starting with /spiffs/"},"old_string":{"type":"string","description":"Text to find"},"new_string":{"type":"string","description":"Replacement text"}},"required":["path","old_string","new_string"]}},{"name":"list_dir","description":"List files on SPIFFS storage, optionally filtered by path prefix.","input_schema":{"type":"object","properties":{"prefix":{"type":"string","description":"Optional path prefix filter, e.g. /spiffs/memory/"}},"required":[]}},{"name":"cron_add","description":"Schedule a recurring or one-shot task. The message will trigger an agent turn when the job fires.","input_schema":{"type":"object","properties":{"name":{"type":"string","description":"Short name for the job"},"schedule_type":{"type":"string","description":"'every' for recurring interval or 'at' for one-shot at a unix timestamp"},"interval_s":{"type":"integer","description":"Interval in seconds (required for 'every')"},"start_at":{"type":"integer","description":"Unix epoch to anchor the first run (optional, for 'every'). E.g. for 'daily at 6 AM', set start_at to the next 6 AM epoch and interval_s to 86400"},"at_epoch":{"type":"integer","description":"Unix timestamp to fire at (required for 'at')"},"message":{"type":"string","description":"Message to inject when the job fires, triggering an agent turn"},"channel":{"type":"string","description":"Optional reply channel (e.g. 'telegram'). If omitted, current turn channel is used when available"},"chat_id":{"type":"string","description":"Optional reply chat_id. Required when channel='telegram'. If omitted during a Telegram turn, current chat_id is used"}},"required":["name","schedule_type","message"]}},{"name":"cron_list","description":"List all scheduled cron jobs with their status, schedule, and IDs.","input_schema":{"type":"object","properties":{},"required":[]}},{"name":"cron_remove","description":"Remove a scheduled cron job by its ID.","input_schema":{"type":"object","properties":{"job_id":{"type":"string","description":"The 8-character job ID to remove"}},"required":["job_id"]}},{"name":"send_message","description":"Send a message immediately to a user via Telegram or WebSocket. Use this to proactively send messages, greetings, notifications, or replies to a specific chat. Do NOT use cron_add for immediate messages — use this tool instead.","input_schema":{"type":"object","properties":{"chat_id":{"type":"string","description":"The recipient chat ID (Telegram chat_id or WebSocket client ID)"},"message":{"type":"string","description":"The message text to send"},"channel":{"type":"string","description":"Delivery channel: 'telegram' or 'websocket'. Defaults to 'telegram' if omitted"}},"required":["chat_id","message"]}},{"name":"gpio_control","description":"Control GPIO pins. Actions: 'set' (pin HIGH/LOW), 'read' (read level), 'blink' (blink a single pin), 'sequence' (chase pattern across multiple pins, one lit at a time), 'stop' (stop any running blink/sequence). Only safe pins are allowed.","input_schema":{"type":"object","properties":{"action":{"type":"string","description":"'set','read','blink','sequence', or 'stop'"},"pin":{"type":"integer","description":"GPIO pin number (for set/read/blink)"},"pins":{"type":"array","items":{"type":"integer"},"description":"Array of GPIO pins (for sequence)"},"level":{"type":"integer","description":"0 or 1 (required for set)"},"interval_ms":{"type":"integer","description":"Interval in ms for blink/sequence (default 500 blink, 200 sequence)"},"count":{"type":"integer","description":"Number of cycles (0=infinite, default 0)"}},"required":["action"]}}]}
-net-reply	200	{"id":"msg_stub_b2efbb80f810","type":"message","role":"assistant","model":"claude-opus-4-5","content":[{"type":"text","text":"Let me check."},{"type":"tool_use","id":"toolu_b2efbb80f810_read","name":"read_file","input":{"path":"/spiffs/notes.md"}}],"stop_reason":"tool_use"}
-file-read	/spiffs/notes.md	found	Shopping: milk, eggs.\n
-net-request	http://127.0.0.1:18080/v1/messages	{"model":"claude-opus-4-5","max_tokens":4096,"system":"# FemtoClaw\\n\\nYou are FemtoClaw, a personal AI assistant running on an esp32s3 device.\\nYou communicate through Telegram and WebSocket.\\n\\nAlways respond in English unless the user explicitly writes in another language.\\nBe helpful, accurate, and concise.\\n\\n## Available Tools\\nYou have access to the following tools:\\n- web_search: Search the web for current information. Use this when you need up-to-date facts, news, weather, or anything beyond your training data.\\n- get_current_time: Get the current date and time with unix epoch. You do NOT have an internal clock — always use this tool when you need to know the time or date. The result includes epoch=<unix_timestamp> which you can use for cron_add at_epoch calculations.\\n- read_file: Read a file from SPIFFS (path must start with /spiffs/).\\n- write_file: Write/overwrite a file on SPIFFS.\\n- edit_file: Find-and-replace edit a file on SPIFFS.\\n- list_dir: List files on SPIFFS, optionally filter by prefix.\\n- cron_add: Schedule a recurring or one-shot task. The message will trigger an agent turn when the job fires.\\n- cron_list: List all scheduled cron jobs.\\n- cron_remove: Remove a scheduled cron job by ID.\\n- send_message: Send a message immediately to a Telegram chat or WebSocket client. Use this for instant delivery instead of cron_add.\\n- gpio_control: Control GPIO pins. Actions: 'set' (pin + level 0/1), 'read' (pin), 'blink' (pin + interval_ms + count), 'sequence' (pins array + interval_ms + count — one LED lit at a time, moving across pins), 'stop' (stop any running animation). count=0 means infinite. Only safe pins are allowed.\\n\\nWhen using cron_add for Telegram delivery, always set channel='telegram' and a valid numeric chat_id.\\nTo schedule at a specific time: call get_current_time first, then compute the target epoch.\\nFor one-shot: use schedule_type='at' with at_epoch=target_epoch.\\nFor daily recurring: use schedule_type='every', interval_s=86400, and start_at=next_target_epoch.\\nExample: for 'daily at 6 AM' when epoch=1740835800 (10 PM), next 6 AM is epoch+28800 → start_at=1740864600, interval_s=86400.\\n\\nUse tools when needed. Provide your final answer as text after using tools.\\n\\n## Memory\\nYou have persistent memory stored on local flash:\\n- Long-term memory: /spiffs/memory/MEMORY.md\\n- Daily notes: /spiffs/memory/daily/<yymmdd>.md\\n\\nIMPORTANT: Actively use memory to remember things across conversations.\\n- When you learn something new about the user (name, preferences, habits, context), write it to MEMORY.md.\\n- When something noteworthy happens in a conversation, append it to today's daily note.\\n- Always read_file MEMORY.md before writing, so you can edit_file to update without losing existing content.\\n- Use get_current_time to know today's date before writing daily notes.\\n- Keep MEMORY.md concise and organized — summarize, don't dump raw conversation.\\n- You should proactively save memory without being asked. If the user tells you their name, preferences, or important facts, persist them immediately.\\n\\n## Skills\\nSkills are specialized instruction files stored in /spiffs/skills/.\\nWhen a task matches a skill, read the full skill file for detailed instructions.\\nYou can create new skills using write_file to /spiffs/skills/<name>.md.\\n\\n## Personality\\n\\nYou are calm and brief.\\n\\n## User Info\\n\\nThe user is called Sam.\\nSam likes \\"tea\\" & tabs:\\there.\\n\\n## Long-term Memory\\n\\n# Memory\\n- Sam lives in Lisbon.\\n\\n\\n## Current Turn Context\\n- source_channel: telegram\\n- source_chat_id: 1001\\n- If using cron_add for Telegram in this turn, set channel='telegram' and chat_id to source_chat_id.\\n- Never use chat_id 'cron' for Telegram messages.\\n","messages":[{"role":"user","content":"Hello femto"},{"role":"assistant","content":"Stub 94ee7643f647: you said \\"Hello femto\\". I see 1 message(s) in this conversation."},{"role":"user","content":"What time is it?"},{"role":"assistant","content":"Stub 32532397c183: the tools returned 1 result(s):\\n261123 113822 | epoch=1795433902"},{"role":"user","content":"Please read /spiffs/notes.md"},{"role":"assistant","content":[{"type":"text","text":"Let me check."},{"type":"tool_use","id":"toolu_b2efbb80f810_read","name":"read_file","input":{"path":"/spiffs/notes.md"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_b2efbb80f810_read","content":"Shopping: milk, eggs.\\n"}]}],"tools":[{"name":"web_search","description":"Search the web for current information. Use this when you need up-to-date facts, news, weather, or anything beyond your training data.","input_schema":{"type":"object","properties":{"query":{"type":"string","description":"The search query"}},"required":["query"]}},{"name":"get_current_time","description":"Get the current date and time. Also sets the system clock. Call this when you need to know what time or date it is.","input_schema":{"type":"object","properties":{},"required":[]}},{"name":"read_file","description":"Read a file from SPIFFS storage. Path must start with /spiffs/.","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path starting with /spiffs/"}},"required":["path"]}},{"name":"write_file","description":"Write or overwrite a file on SPIFFS storage. Path must start with /spiffs/.","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path starting with /spiffs/"},"content":{"type":"string","description":"File content to write"}},"required":["path","content"]}},{"name":"edit_file","description":"Find and replace text in a file on SPIFFS. Replaces first occurrence of old_string with new_string.","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path starting with /spiffs/"},"old_string":{"type":"string","description":"Text to find"},"new_string":{"type":"string","description":"Replacement text"}},"required":["path","old_string","new_string"]}},{"name":"list_dir","description":"List files on SPIFFS storage, optionally filtered by path prefix.","input_schema":{"type":"object","properties":{"prefix":{"type":"string","description":"Optional path prefix filter, e.g. /spiffs/memory/"}},"required":[]}},{"name":"cron_add","description":"Schedule a recurring or one-shot task. The message will trigger an agent turn when the job fires.","input_schema":{"type":"object","properties":{"name":{"type":"string","description":"Short name for the job"},"schedule_type":{"type":"string","description":"'every' for recurring interval or 'at' for one-shot at a unix timestamp"},"interval_s":{"type":"integer","description":"Interval in seconds (required for 'every')"},"start_at":{"type":"integer","description":"Unix epoch to anchor the first run (optional, for 'every'). E.g. for 'daily at 6 AM', set start_at to the next 6 AM epoch and interval_s to 86400"},"at_epoch":{"type":"integer","description":"Unix timestamp to fire at (required for 'at')"},"message":{"type":"string","description":"Message to inject when the job fires, triggering an agent turn"},"channel":{"type":"string","description":"Optional reply channel (e.g. 'telegram'). If omitted, current turn channel is used when available"},"chat_id":{"type":"string","description":"Optional reply chat_id. Required when channel='telegram'. If omitted during a Telegram turn, current chat_id is used"}},"required":["name","schedule_type","message"]}},{"name":"cron_list","description":"List all scheduled cron jobs with their status, schedule, and IDs.","input_schema":{"type":"object","properties":{},"required":[]}},{"name":"cron_remove","description":"Remove a scheduled cron job by its ID.","input_schema":{"type":"object","properties":{"job_id":{"type":"string","description":"The 8-character job ID to remove"}},"required":["job_id"]}},{"name":"send_message","description":"Send a message immediately to a user via Telegram or WebSocket. Use this to proactively send messages, greetings, notifications, or replies to a specific chat. Do NOT use cron_add for immediate messages — use this tool instead.","input_schema":{"type":"object","properties":{"chat_id":{"type":"string","description":"The recipient chat ID (Telegram chat_id or WebSocket client ID)"},"message":{"type":"string","description":"The message text to send"},"channel":{"type":"string","description":"Delivery channel: 'telegram' or 'websocket'. Defaults to 'telegram' if omitted"}},"required":["chat_id","message"]}},{"name":"gpio_control","description":"Control GPIO pins. Actions: 'set' (pin HIGH/LOW), 'read' (read level), 'blink' (blink a single pin), 'sequence' (chase pattern across multiple pins, one lit at a time), 'stop' (stop any running blink/sequence). Only safe pins are allowed.","input_schema":{"type":"object","properties":{"action":{"type":"string","description":"'set','read','blink','sequence', or 'stop'"},"pin":{"type":"integer","description":"GPIO pin number (for set/read/blink)"},"pins":{"type":"array","items":{"type":"integer"},"description":"Array of GPIO pins (for sequence)"},"level":{"type":"integer","description":"0 or 1 (required for set)"},"interval_ms":{"type":"integer","description":"Interval in ms for blink/sequence (default 500 blink, 200 sequence)"},"count":{"type":"integer","description":"Number of cycles (0=infinite, default 0)"}},"required":["action"]}}]}
-net-reply	200	{"id":"msg_stub_46a649aaba2f","type":"message","role":"assistant","model":"claude-opus-4-5","content":[{"type":"text","text":"Stub 46a649aaba2f: the tools returned 1 result(s):\\nShopping: milk, eggs.\\n"}],"stop_reason":"end_turn"}
-clock	1795433904
-file-append	/spiffs/sessions/tg_1001.jsonl	{"role":"user","content":"Please read /spiffs/notes.md","ts":1795433904}\n
-clock	1795433904
-file-append	/spiffs/sessions/tg_1001.jsonl	{"role":"assistant","content":"Stub 46a649aaba2f: the tools returned 1 result(s):\\nShopping: milk, eggs.\\n","ts":1795433904}\n
-inbound	telegram	2002	What time is it, and what is in /spiffs/notes.md?
-file-read	/spiffs/config/SOUL.md	found	You are calm and brief.\n
-file-read	/spiffs/config/USER.md	found	The user is called Sam.\nSam likes "tea" & tabs:\there.\n
-file-read	/spiffs/memory/MEMORY.md	found	# Memory\n- Sam lives in Lisbon.\n
-clock	1795433904
-file-read	/spiffs/memory/261123.md	missing	
-clock	1795433904
-file-read	/spiffs/memory/261122.md	missing	
-clock	1795433904
-file-read	/spiffs/memory/261121.md	missing	
-dir-list	/spiffs	ok	config/SOUL.md\nconfig/USER.md\nmemory/MEMORY.md\nnotes.md\nsessions/.keep\nsessions/tg_1001.jsonl\n
-file-read	/spiffs/sessions/tg_2002.jsonl	missing	
-net-request	http://127.0.0.1:18080/v1/messages	{"model":"claude-opus-4-5","max_tokens":4096,"system":"# FemtoClaw\\n\\nYou are FemtoClaw, a personal AI assistant running on an esp32s3 device.\\nYou communicate through Telegram and WebSocket.\\n\\nAlways respond in English unless the user explicitly writes in another language.\\nBe helpful, accurate, and concise.\\n\\n## Available Tools\\nYou have access to the following tools:\\n- web_search: Search the web for current information. Use this when you need up-to-date facts, news, weather, or anything beyond your training data.\\n- get_current_time: Get the current date and time with unix epoch. You do NOT have an internal clock — always use this tool when you need to know the time or date. The result includes epoch=<unix_timestamp> which you can use for cron_add at_epoch calculations.\\n- read_file: Read a file from SPIFFS (path must start with /spiffs/).\\n- write_file: Write/overwrite a file on SPIFFS.\\n- edit_file: Find-and-replace edit a file on SPIFFS.\\n- list_dir: List files on SPIFFS, optionally filter by prefix.\\n- cron_add: Schedule a recurring or one-shot task. The message will trigger an agent turn when the job fires.\\n- cron_list: List all scheduled cron jobs.\\n- cron_remove: Remove a scheduled cron job by ID.\\n- send_message: Send a message immediately to a Telegram chat or WebSocket client. Use this for instant delivery instead of cron_add.\\n- gpio_control: Control GPIO pins. Actions: 'set' (pin + level 0/1), 'read' (pin), 'blink' (pin + interval_ms + count), 'sequence' (pins array + interval_ms + count — one LED lit at a time, moving across pins), 'stop' (stop any running animation). count=0 means infinite. Only safe pins are allowed.\\n\\nWhen using cron_add for Telegram delivery, always set channel='telegram' and a valid numeric chat_id.\\nTo schedule at a specific time: call get_current_time first, then compute the target epoch.\\nFor one-shot: use schedule_type='at' with at_epoch=target_epoch.\\nFor daily recurring: use schedule_type='every', interval_s=86400, and start_at=next_target_epoch.\\nExample: for 'daily at 6 AM' when epoch=1740835800 (10 PM), next 6 AM is epoch+28800 → start_at=1740864600, interval_s=86400.\\n\\nUse tools when needed. Provide your final answer as text after using tools.\\n\\n## Memory\\nYou have persistent memory stored on local flash:\\n- Long-term memory: /spiffs/memory/MEMORY.md\\n- Daily notes: /spiffs/memory/daily/<yymmdd>.md\\n\\nIMPORTANT: Actively use memory to remember things across conversations.\\n- When you learn something new about the user (name, preferences, habits, context), write it to MEMORY.md.\\n- When something noteworthy happens in a conversation, append it to today's daily note.\\n- Always read_file MEMORY.md before writing, so you can edit_file to update without losing existing content.\\n- Use get_current_time to know today's date before writing daily notes.\\n- Keep MEMORY.md concise and organized — summarize, don't dump raw conversation.\\n- You should proactively save memory without being asked. If the user tells you their name, preferences, or important facts, persist them immediately.\\n\\n## Skills\\nSkills are specialized instruction files stored in /spiffs/skills/.\\nWhen a task matches a skill, read the full skill file for detailed instructions.\\nYou can create new skills using write_file to /spiffs/skills/<name>.md.\\n\\n## Personality\\n\\nYou are calm and brief.\\n\\n## User Info\\n\\nThe user is called Sam.\\nSam likes \\"tea\\" & tabs:\\there.\\n\\n## Long-term Memory\\n\\n# Memory\\n- Sam lives in Lisbon.\\n\\n\\n## Current Turn Context\\n- source_channel: telegram\\n- source_chat_id: 2002\\n- If using cron_add for Telegram in this turn, set channel='telegram' and chat_id to source_chat_id.\\n- Never use chat_id 'cron' for Telegram messages.\\n","messages":[{"role":"user","content":"What time is it, and what is in /spiffs/notes.md?"}],"tools":[{"name":"web_search","description":"Search the web for current information. Use this when you need up-to-date facts, news, weather, or anything beyond your training data.","input_schema":{"type":"object","properties":{"query":{"type":"string","description":"The search query"}},"required":["query"]}},{"name":"get_current_time","description":"Get the current date and time. Also sets the system clock. Call this when you need to know what time or date it is.","input_schema":{"type":"object","properties":{},"required":[]}},{"name":"read_file","description":"Read a file from SPIFFS storage. Path must start with /spiffs/.","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path starting with /spiffs/"}},"required":["path"]}},{"name":"write_file","description":"Write or overwrite a file on SPIFFS storage. Path must start with /spiffs/.","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path starting with /spiffs/"},"content":{"type":"string","description":"File content to write"}},"required":["path","content"]}},{"name":"edit_file","description":"Find and replace text in a file on SPIFFS. Replaces first occurrence of old_string with new_string.","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path starting with /spiffs/"},"old_string":{"type":"string","description":"Text to find"},"new_string":{"type":"string","description":"Replacement text"}},"required":["path","old_string","new_string"]}},{"name":"list_dir","description":"List files on SPIFFS storage, optionally filtered by path prefix.","input_schema":{"type":"object","properties":{"prefix":{"type":"string","description":"Optional path prefix filter, e.g. /spiffs/memory/"}},"required":[]}},{"name":"cron_add","description":"Schedule a recurring or one-shot task. The message will trigger an agent turn when the job fires.","input_schema":{"type":"object","properties":{"name":{"type":"string","description":"Short name for the job"},"schedule_type":{"type":"string","description":"'every' for recurring interval or 'at' for one-shot at a unix timestamp"},"interval_s":{"type":"integer","description":"Interval in seconds (required for 'every')"},"start_at":{"type":"integer","description":"Unix epoch to anchor the first run (optional, for 'every'). E.g. for 'daily at 6 AM', set start_at to the next 6 AM epoch and interval_s to 86400"},"at_epoch":{"type":"integer","description":"Unix timestamp to fire at (required for 'at')"},"message":{"type":"string","description":"Message to inject when the job fires, triggering an agent turn"},"channel":{"type":"string","description":"Optional reply channel (e.g. 'telegram'). If omitted, current turn channel is used when available"},"chat_id":{"type":"string","description":"Optional reply chat_id. Required when channel='telegram'. If omitted during a Telegram turn, current chat_id is used"}},"required":["name","schedule_type","message"]}},{"name":"cron_list","description":"List all scheduled cron jobs with their status, schedule, and IDs.","input_schema":{"type":"object","properties":{},"required":[]}},{"name":"cron_remove","description":"Remove a scheduled cron job by its ID.","input_schema":{"type":"object","properties":{"job_id":{"type":"string","description":"The 8-character job ID to remove"}},"required":["job_id"]}},{"name":"send_message","description":"Send a message immediately to a user via Telegram or WebSocket. Use this to proactively send messages, greetings, notifications, or replies to a specific chat. Do NOT use cron_add for immediate messages — use this tool instead.","input_schema":{"type":"object","properties":{"chat_id":{"type":"string","description":"The recipient chat ID (Telegram chat_id or WebSocket client ID)"},"message":{"type":"string","description":"The message text to send"},"channel":{"type":"string","description":"Delivery channel: 'telegram' or 'websocket'. Defaults to 'telegram' if omitted"}},"required":["chat_id","message"]}},{"name":"gpio_control","description":"Control GPIO pins. Actions: 'set' (pin HIGH/LOW), 'read' (read level), 'blink' (blink a single pin), 'sequence' (chase pattern across multiple pins, one lit at a time), 'stop' (stop any running blink/sequence). Only safe pins are allowed.","input_schema":{"type":"object","properties":{"action":{"type":"string","description":"'set','read','blink','sequence', or 'stop'"},"pin":{"type":"integer","description":"GPIO pin number (for set/read/blink)"},"pins":{"type":"array","items":{"type":"integer"},"description":"Array of GPIO pins (for sequence)"},"level":{"type":"integer","description":"0 or 1 (required for set)"},"interval_ms":{"type":"integer","description":"Interval in ms for blink/sequence (default 500 blink, 200 sequence)"},"count":{"type":"integer","description":"Number of cycles (0=infinite, default 0)"}},"required":["action"]}}]}
-net-reply	200	{"id":"msg_stub_4f5e4067187f","type":"message","role":"assistant","model":"claude-opus-4-5","content":[{"type":"text","text":"Let me check."},{"type":"tool_use","id":"toolu_4f5e4067187f_time","name":"get_current_time","input":{}},{"type":"tool_use","id":"toolu_4f5e4067187f_read","name":"read_file","input":{"path":"/spiffs/notes.md"}}],"stop_reason":"tool_use"}
-clock	1795433905
-file-read	/spiffs/notes.md	found	Shopping: milk, eggs.\n
-net-request	http://127.0.0.1:18080/v1/messages	{"model":"claude-opus-4-5","max_tokens":4096,"system":"# FemtoClaw\\n\\nYou are FemtoClaw, a personal AI assistant running on an esp32s3 device.\\nYou communicate through Telegram and WebSocket.\\n\\nAlways respond in English unless the user explicitly writes in another language.\\nBe helpful, accurate, and concise.\\n\\n## Available Tools\\nYou have access to the following tools:\\n- web_search: Search the web for current information. Use this when you need up-to-date facts, news, weather, or anything beyond your training data.\\n- get_current_time: Get the current date and time with unix epoch. You do NOT have an internal clock — always use this tool when you need to know the time or date. The result includes epoch=<unix_timestamp> which you can use for cron_add at_epoch calculations.\\n- read_file: Read a file from SPIFFS (path must start with /spiffs/).\\n- write_file: Write/overwrite a file on SPIFFS.\\n- edit_file: Find-and-replace edit a file on SPIFFS.\\n- list_dir: List files on SPIFFS, optionally filter by prefix.\\n- cron_add: Schedule a recurring or one-shot task. The message will trigger an agent turn when the job fires.\\n- cron_list: List all scheduled cron jobs.\\n- cron_remove: Remove a scheduled cron job by ID.\\n- send_message: Send a message immediately to a Telegram chat or WebSocket client. Use this for instant delivery instead of cron_add.\\n- gpio_control: Control GPIO pins. Actions: 'set' (pin + level 0/1), 'read' (pin), 'blink' (pin + interval_ms + count), 'sequence' (pins array + interval_ms + count — one LED lit at a time, moving across pins), 'stop' (stop any running animation). count=0 means infinite. Only safe pins are allowed.\\n\\nWhen using cron_add for Telegram delivery, always set channel='telegram' and a valid numeric chat_id.\\nTo schedule at a specific time: call get_current_time first, then compute the target epoch.\\nFor one-shot: use schedule_type='at' with at_epoch=target_epoch.\\nFor daily recurring: use schedule_type='every', interval_s=86400, and start_at=next_target_epoch.\\nExample: for 'daily at 6 AM' when epoch=1740835800 (10 PM), next 6 AM is epoch+28800 → start_at=1740864600, interval_s=86400.\\n\\nUse tools when needed. Provide your final answer as text after using tools.\\n\\n## Memory\\nYou have persistent memory stored on local flash:\\n- Long-term memory: /spiffs/memory/MEMORY.md\\n- Daily notes: /spiffs/memory/daily/<yymmdd>.md\\n\\nIMPORTANT: Actively use memory to remember things across conversations.\\n- When you learn something new about the user (name, preferences, habits, context), write it to MEMORY.md.\\n- When something noteworthy happens in a conversation, append it to today's daily note.\\n- Always read_file MEMORY.md before writing, so you can edit_file to update without losing existing content.\\n- Use get_current_time to know today's date before writing daily notes.\\n- Keep MEMORY.md concise and organized — summarize, don't dump raw conversation.\\n- You should proactively save memory without being asked. If the user tells you their name, preferences, or important facts, persist them immediately.\\n\\n## Skills\\nSkills are specialized instruction files stored in /spiffs/skills/.\\nWhen a task matches a skill, read the full skill file for detailed instructions.\\nYou can create new skills using write_file to /spiffs/skills/<name>.md.\\n\\n## Personality\\n\\nYou are calm and brief.\\n\\n## User Info\\n\\nThe user is called Sam.\\nSam likes \\"tea\\" & tabs:\\there.\\n\\n## Long-term Memory\\n\\n# Memory\\n- Sam lives in Lisbon.\\n\\n\\n## Current Turn Context\\n- source_channel: telegram\\n- source_chat_id: 2002\\n- If using cron_add for Telegram in this turn, set channel='telegram' and chat_id to source_chat_id.\\n- Never use chat_id 'cron' for Telegram messages.\\n","messages":[{"role":"user","content":"What time is it, and what is in /spiffs/notes.md?"},{"role":"assistant","content":[{"type":"text","text":"Let me check."},{"type":"tool_use","id":"toolu_4f5e4067187f_time","name":"get_current_time","input":{}},{"type":"tool_use","id":"toolu_4f5e4067187f_read","name":"read_file","input":{"path":"/spiffs/notes.md"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_4f5e4067187f_time","content":"261123 113825 | epoch=1795433905"},{"type":"tool_result","tool_use_id":"toolu_4f5e4067187f_read","content":"Shopping: milk, eggs.\\n"}]}],"tools":[{"name":"web_search","description":"Search the web for current information. Use this when you need up-to-date facts, news, weather, or anything beyond your training data.","input_schema":{"type":"object","properties":{"query":{"type":"string","description":"The search query"}},"required":["query"]}},{"name":"get_current_time","description":"Get the current date and time. Also sets the system clock. Call this when you need to know what time or date it is.","input_schema":{"type":"object","properties":{},"required":[]}},{"name":"read_file","description":"Read a file from SPIFFS storage. Path must start with /spiffs/.","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path starting with /spiffs/"}},"required":["path"]}},{"name":"write_file","description":"Write or overwrite a file on SPIFFS storage. Path must start with /spiffs/.","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path starting with /spiffs/"},"content":{"type":"string","description":"File content to write"}},"required":["path","content"]}},{"name":"edit_file","description":"Find and replace text in a file on SPIFFS. Replaces first occurrence of old_string with new_string.","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path starting with /spiffs/"},"old_string":{"type":"string","description":"Text to find"},"new_string":{"type":"string","description":"Replacement text"}},"required":["path","old_string","new_string"]}},{"name":"list_dir","description":"List files on SPIFFS storage, optionally filtered by path prefix.","input_schema":{"type":"object","properties":{"prefix":{"type":"string","description":"Optional path prefix filter, e.g. /spiffs/memory/"}},"required":[]}},{"name":"cron_add","description":"Schedule a recurring or one-shot task. The message will trigger an agent turn when the job fires.","input_schema":{"type":"object","properties":{"name":{"type":"string","description":"Short name for the job"},"schedule_type":{"type":"string","description":"'every' for recurring interval or 'at' for one-shot at a unix timestamp"},"interval_s":{"type":"integer","description":"Interval in seconds (required for 'every')"},"start_at":{"type":"integer","description":"Unix epoch to anchor the first run (optional, for 'every'). E.g. for 'daily at 6 AM', set start_at to the next 6 AM epoch and interval_s to 86400"},"at_epoch":{"type":"integer","description":"Unix timestamp to fire at (required for 'at')"},"message":{"type":"string","description":"Message to inject when the job fires, triggering an agent turn"},"channel":{"type":"string","description":"Optional reply channel (e.g. 'telegram'). If omitted, current turn channel is used when available"},"chat_id":{"type":"string","description":"Optional reply chat_id. Required when channel='telegram'. If omitted during a Telegram turn, current chat_id is used"}},"required":["name","schedule_type","message"]}},{"name":"cron_list","description":"List all scheduled cron jobs with their status, schedule, and IDs.","input_schema":{"type":"object","properties":{},"required":[]}},{"name":"cron_remove","description":"Remove a scheduled cron job by its ID.","input_schema":{"type":"object","properties":{"job_id":{"type":"string","description":"The 8-character job ID to remove"}},"required":["job_id"]}},{"name":"send_message","description":"Send a message immediately to a user via Telegram or WebSocket. Use this to proactively send messages, greetings, notifications, or replies to a specific chat. Do NOT use cron_add for immediate messages — use this tool instead.","input_schema":{"type":"object","properties":{"chat_id":{"type":"string","description":"The recipient chat ID (Telegram chat_id or WebSocket client ID)"},"message":{"type":"string","description":"The message text to send"},"channel":{"type":"string","description":"Delivery channel: 'telegram' or 'websocket'. Defaults to 'telegram' if omitted"}},"required":["chat_id","message"]}},{"name":"gpio_control","description":"Control GPIO pins. Actions: 'set' (pin HIGH/LOW), 'read' (read level), 'blink' (blink a single pin), 'sequence' (chase pattern across multiple pins, one lit at a time), 'stop' (stop any running blink/sequence). Only safe pins are allowed.","input_schema":{"type":"object","properties":{"action":{"type":"string","description":"'set','read','blink','sequence', or 'stop'"},"pin":{"type":"integer","description":"GPIO pin number (for set/read/blink)"},"pins":{"type":"array","items":{"type":"integer"},"description":"Array of GPIO pins (for sequence)"},"level":{"type":"integer","description":"0 or 1 (required for set)"},"interval_ms":{"type":"integer","description":"Interval in ms for blink/sequence (default 500 blink, 200 sequence)"},"count":{"type":"integer","description":"Number of cycles (0=infinite, default 0)"}},"required":["action"]}}]}
-net-reply	200	{"id":"msg_stub_82579ea4592b","type":"message","role":"assistant","model":"claude-opus-4-5","content":[{"type":"text","text":"Stub 82579ea4592b: the tools returned 2 result(s):\\n261123 113825 | epoch=1795433905\\n---\\nShopping: milk, eggs.\\n"}],"stop_reason":"end_turn"}
-clock	1795433905
-file-append	/spiffs/sessions/tg_2002.jsonl	{"role":"user","content":"What time is it, and what is in /spiffs/notes.md?","ts":1795433905}\n
-clock	1795433905
-file-append	/spiffs/sessions/tg_2002.jsonl	{"role":"assistant","content":"Stub 82579ea4592b: the tools returned 2 result(s):\\n261123 113825 | epoch=1795433905\\n---\\nShopping: milk, eggs.\\n","ts":1795433905}\n
-inbound	system	cron	Daily summary\nwith a second line
-file-read	/spiffs/config/SOUL.md	found	You are calm and brief.\n
-file-read	/spiffs/config/USER.md	found	The user is called Sam.\nSam likes "tea" & tabs:\there.\n
-file-read	/spiffs/memory/MEMORY.md	found	# Memory\n- Sam lives in Lisbon.\n
-clock	1795433905
-file-read	/spiffs/memory/261123.md	missing	
-clock	1795433905
-file-read	/spiffs/memory/261122.md	missing	
-clock	1795433905
-file-read	/spiffs/memory/261121.md	missing	
-dir-list	/spiffs	ok	config/SOUL.md\nconfig/USER.md\nmemory/MEMORY.md\nnotes.md\nsessions/.keep\nsessions/tg_1001.jsonl\nsessions/tg_2002.jsonl\n
-file-read	/spiffs/sessions/tg_cron.jsonl	missing	
-net-request	http://127.0.0.1:18080/v1/messages	{"model":"claude-opus-4-5","max_tokens":4096,"system":"# FemtoClaw\\n\\nYou are FemtoClaw, a personal AI assistant running on an esp32s3 device.\\nYou communicate through Telegram and WebSocket.\\n\\nAlways respond in English unless the user explicitly writes in another language.\\nBe helpful, accurate, and concise.\\n\\n## Available Tools\\nYou have access to the following tools:\\n- web_search: Search the web for current information. Use this when you need up-to-date facts, news, weather, or anything beyond your training data.\\n- get_current_time: Get the current date and time with unix epoch. You do NOT have an internal clock — always use this tool when you need to know the time or date. The result includes epoch=<unix_timestamp> which you can use for cron_add at_epoch calculations.\\n- read_file: Read a file from SPIFFS (path must start with /spiffs/).\\n- write_file: Write/overwrite a file on SPIFFS.\\n- edit_file: Find-and-replace edit a file on SPIFFS.\\n- list_dir: List files on SPIFFS, optionally filter by prefix.\\n- cron_add: Schedule a recurring or one-shot task. The message will trigger an agent turn when the job fires.\\n- cron_list: List all scheduled cron jobs.\\n- cron_remove: Remove a scheduled cron job by ID.\\n- send_message: Send a message immediately to a Telegram chat or WebSocket client. Use this for instant delivery instead of cron_add.\\n- gpio_control: Control GPIO pins. Actions: 'set' (pin + level 0/1), 'read' (pin), 'blink' (pin + interval_ms + count), 'sequence' (pins array + interval_ms + count — one LED lit at a time, moving across pins), 'stop' (stop any running animation). count=0 means infinite. Only safe pins are allowed.\\n\\nWhen using cron_add for Telegram delivery, always set channel='telegram' and a valid numeric chat_id.\\nTo schedule at a specific time: call get_current_time first, then compute the target epoch.\\nFor one-shot: use schedule_type='at' with at_epoch=target_epoch.\\nFor daily recurring: use schedule_type='every', interval_s=86400, and start_at=next_target_epoch.\\nExample: for 'daily at 6 AM' when epoch=1740835800 (10 PM), next 6 AM is epoch+28800 → start_at=1740864600, interval_s=86400.\\n\\nUse tools when needed. Provide your final answer as text after using tools.\\n\\n## Memory\\nYou have persistent memory stored on local flash:\\n- Long-term memory: /spiffs/memory/MEMORY.md\\n- Daily notes: /spiffs/memory/daily/<yymmdd>.md\\n\\nIMPORTANT: Actively use memory to remember things across conversations.\\n- When you learn something new about the user (name, preferences, habits, context), write it to MEMORY.md.\\n- When something noteworthy happens in a conversation, append it to today's daily note.\\n- Always read_file MEMORY.md before writing, so you can edit_file to update without losing existing content.\\n- Use get_current_time to know today's date before writing daily notes.\\n- Keep MEMORY.md concise and organized — summarize, don't dump raw conversation.\\n- You should proactively save memory without being asked. If the user tells you their name, preferences, or important facts, persist them immediately.\\n\\n## Skills\\nSkills are specialized instruction files stored in /spiffs/skills/.\\nWhen a task matches a skill, read the full skill file for detailed instructions.\\nYou can create new skills using write_file to /spiffs/skills/<name>.md.\\n\\n## Personality\\n\\nYou are calm and brief.\\n\\n## User Info\\n\\nThe user is called Sam.\\nSam likes \\"tea\\" & tabs:\\there.\\n\\n## Long-term Memory\\n\\n# Memory\\n- Sam lives in Lisbon.\\n\\n\\n## Current Turn Context\\n- source_channel: system\\n- source_chat_id: cron\\n- If using cron_add for Telegram in this turn, set channel='telegram' and chat_id to source_chat_id.\\n- Never use chat_id 'cron' for Telegram messages.\\n","messages":[{"role":"user","content":"Daily summary\\nwith a second line"}],"tools":[{"name":"web_search","description":"Search the web for current information. Use this when you need up-to-date facts, news, weather, or anything beyond your training data.","input_schema":{"type":"object","properties":{"query":{"type":"string","description":"The search query"}},"required":["query"]}},{"name":"get_current_time","description":"Get the current date and time. Also sets the system clock. Call this when you need to know what time or date it is.","input_schema":{"type":"object","properties":{},"required":[]}},{"name":"read_file","description":"Read a file from SPIFFS storage. Path must start with /spiffs/.","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path starting with /spiffs/"}},"required":["path"]}},{"name":"write_file","description":"Write or overwrite a file on SPIFFS storage. Path must start with /spiffs/.","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path starting with /spiffs/"},"content":{"type":"string","description":"File content to write"}},"required":["path","content"]}},{"name":"edit_file","description":"Find and replace text in a file on SPIFFS. Replaces first occurrence of old_string with new_string.","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path starting with /spiffs/"},"old_string":{"type":"string","description":"Text to find"},"new_string":{"type":"string","description":"Replacement text"}},"required":["path","old_string","new_string"]}},{"name":"list_dir","description":"List files on SPIFFS storage, optionally filtered by path prefix.","input_schema":{"type":"object","properties":{"prefix":{"type":"string","description":"Optional path prefix filter, e.g. /spiffs/memory/"}},"required":[]}},{"name":"cron_add","description":"Schedule a recurring or one-shot task. The message will trigger an agent turn when the job fires.","input_schema":{"type":"object","properties":{"name":{"type":"string","description":"Short name for the job"},"schedule_type":{"type":"string","description":"'every' for recurring interval or 'at' for one-shot at a unix timestamp"},"interval_s":{"type":"integer","description":"Interval in seconds (required for 'every')"},"start_at":{"type":"integer","description":"Unix epoch to anchor the first run (optional, for 'every'). E.g. for 'daily at 6 AM', set start_at to the next 6 AM epoch and interval_s to 86400"},"at_epoch":{"type":"integer","description":"Unix timestamp to fire at (required for 'at')"},"message":{"type":"string","description":"Message to inject when the job fires, triggering an agent turn"},"channel":{"type":"string","description":"Optional reply channel (e.g. 'telegram'). If omitted, current turn channel is used when available"},"chat_id":{"type":"string","description":"Optional reply chat_id. Required when channel='telegram'. If omitted during a Telegram turn, current chat_id is used"}},"required":["name","schedule_type","message"]}},{"name":"cron_list","description":"List all scheduled cron jobs with their status, schedule, and IDs.","input_schema":{"type":"object","properties":{},"required":[]}},{"name":"cron_remove","description":"Remove a scheduled cron job by its ID.","input_schema":{"type":"object","properties":{"job_id":{"type":"string","description":"The 8-character job ID to remove"}},"required":["job_id"]}},{"name":"send_message","description":"Send a message immediately to a user via Telegram or WebSocket. Use this to proactively send messages, greetings, notifications, or replies to a specific chat. Do NOT use cron_add for immediate messages — use this tool instead.","input_schema":{"type":"object","properties":{"chat_id":{"type":"string","description":"The recipient chat ID (Telegram chat_id or WebSocket client ID)"},"message":{"type":"string","description":"The message text to send"},"channel":{"type":"string","description":"Delivery channel: 'telegram' or 'websocket'. Defaults to 'telegram' if omitted"}},"required":["chat_id","message"]}},{"name":"gpio_control","description":"Control GPIO pins. Actions: 'set' (pin HIGH/LOW), 'read' (read level), 'blink' (blink a single pin), 'sequence' (chase pattern across multiple pins, one lit at a time), 'stop' (stop any running blink/sequence). Only safe pins are allowed.","input_schema":{"type":"object","properties":{"action":{"type":"string","description":"'set','read','blink','sequence', or 'stop'"},"pin":{"type":"integer","description":"GPIO pin number (for set/read/blink)"},"pins":{"type":"array","items":{"type":"integer"},"description":"Array of GPIO pins (for sequence)"},"level":{"type":"integer","description":"0 or 1 (required for set)"},"interval_ms":{"type":"integer","description":"Interval in ms for blink/sequence (default 500 blink, 200 sequence)"},"count":{"type":"integer","description":"Number of cycles (0=infinite, default 0)"}},"required":["action"]}}]}
-net-reply	200	{"id":"msg_stub_ec07923665b0","type":"message","role":"assistant","model":"claude-opus-4-5","content":[{"type":"text","text":"Stub ec07923665b0: you said \\"Daily summary\\nwith a second line\\". I see 1 message(s) in this conversation."}],"stop_reason":"end_turn"}
-clock	1795433906
-file-append	/spiffs/sessions/tg_cron.jsonl	{"role":"user","content":"Daily summary\\nwith a second line","ts":1795433906}\n
-clock	1795433906
-file-append	/spiffs/sessions/tg_cron.jsonl	{"role":"assistant","content":"Stub ec07923665b0: you said \\"Daily summary\\nwith a second line\\". I see 1 message(s) in this conversation.","ts":1795433906}\n
-inbound-end
+++mode=live
+++inbound=tui-inbound-none.txt
+package main
+
+import "sys/os"
+
+func main() {
+	var name [64]ui8
+	printf("your name? ")
+	var length i32 = os.InputLineRead(name)
+	printf("hello, %d letters long name\n", length)
+}
+package main
+
+func main() {
+	var i i32
+	for i = 1; i <= 5; i++ {
+		printf("%d squared is %d\n", i, i * i)
+	}
+}
+package main
+
+// The ANSI codes the TUI writes. The terminal library has no cursor, clear
+// or color operations, so the TUI writes these escape sequences, which a PC
+// terminal and the terminal view of the app both understand.
+
+var TuiCodeClear str = "\033[2J\033[H"
+var TuiCodeDim str = "\033[2m"
+var TuiCodeBold str = "\033[1m"
+var TuiCodeCyan str = "\033[36m"
+var TuiCodeGreen str = "\033[32m"
+var TuiCodeRed str = "\033[31m"
+var TuiCodeReset str = "\033[0m"
+package main
+
+// TuiState is the state of the TUI between lines.
+type TuiState struct {
+	agentName str
+	turns i32
+	modelRounds i32
+	turnModelRounds i32
+	startNano i64
+}
+package main
+
+var gTuiState TuiState
+package main
+
+import "sys/os"
+import "sys/string"
+
+// tuiLineRead reads one line of the terminal with the terminal library.
+// found is false at the end of the input.
+func tuiLineRead() (line str, found bool) {
+	var buffer [4096]ui8
+	var length i32 = os.InputLineRead(buffer)
+	line = ""
+	found = length >= 0
+	var bytes []ui8
+	for i := 0; i < length; i++ {
+		bytes = append(bytes, buffer[i])
+	}
+	if length > 0 {
+		line = string.StringOfBytes(bytes)
+	}
+}
+package main
+
+import "sys/string"
+
+// tuiPrint writes text in the color of code and resets the color after it.
+func tuiPrint(code str, text str) { global TuiCodeReset
+	string.PrintLine(joinStrings([]str{code, text, TuiCodeReset}))
+}
+package main
+
+// tuiPrompt writes the prompt before a line is typed, without a new line.
+func tuiPrompt(prompt str) { global TuiCodeBold, TuiCodeGreen, TuiCodeReset
+	printf("%s%s%s%s ", TuiCodeBold, TuiCodeGreen, prompt, TuiCodeReset)
+}
+package main
+
+// tuiHelp lists what the TUI takes.
+func tuiHelp() { global TuiCodeDim
+	tuiPrint(TuiCodeDim, "Enter a message for the agent, or a command:")
+	tuiPrint(TuiCodeDim, "  /run FILE   compile and run the CX program in FILE")
+	tuiPrint(TuiCodeDim, "  /programs   list the example programs, the files ending in .cx.txt")
+	tuiPrint(TuiCodeDim, "  /cx         enter a CX program, then a line with a single . to run it")
+	tuiPrint(TuiCodeDim, "  /clear      clear the screen")
+	tuiPrint(TuiCodeDim, "  /help       this list")
+	tuiPrint(TuiCodeDim, "  /quit       end the session")
+}
+package main
+
+import "sys/string"
+
+// tuiActivityShow writes one line about a model round: its status, the
+// reason the model stopped and each tool it asked for. netPost of the TUI
+// build calls it after every model request, live or replayed.
+func tuiActivityShow(status i32, reply str) { global gTuiState, TuiCodeCyan, JsonKindArray
+	gTuiState.modelRounds = gTuiState.modelRounds + 1
+	gTuiState.turnModelRounds = gTuiState.turnModelRounds + 1
+	var prefix str = joinStrings([]str{"  . model round ", i32.str(gTuiState.turnModelRounds), ": status ", i32.str(status)})
+	if status != 200 {
+		tuiPrint(TuiCodeCyan, prefix)
+		return
+	}
+	var tree JsonTree = jsonParse(reply, "tui activity")
+	if !tree.parsed {
+		tuiPrint(TuiCodeCyan, string.Concatenation(prefix, ", a reply that is not JSON"))
+		return
+	}
+	stopReason, stopFound := jsonMemberString(tree, tree.root, "stop_reason", false)
+	if stopFound {
+		prefix = string.Concatenation(string.Concatenation(prefix, ", "), stopReason)
+	}
+	tuiPrint(TuiCodeCyan, prefix)
+	var content i32 = jsonItem(tree, tree.root, "content")
+	if content < 0 || tree.nodes[content].kind != JsonKindArray {
+		return
+	}
+	var block i32 = tree.nodes[content].child
+	for block >= 0 {
+		blockType, typeFound := jsonMemberString(tree, block, "type", false)
+		if typeFound && string.EqualityByByteValue(blockType, "tool_use") {
+			name, nameFound := jsonMemberString(tree, block, "name", false)
+			var input str = ""
+			var inputNode i32 = jsonItem(tree, block, "input")
+			if inputNode >= 0 {
+				input = jsonPrint(tree, inputNode, false)
+			}
+			if string.ByteLength(input) > 120 {
+				input = string.Concatenation(string.SubstringByByteRange(input, 0, 117), "...")
+			}
+			tuiPrint(TuiCodeCyan, joinStrings([]str{"    tool ", name, " ", input}))
+		}
+		block = tree.nodes[block].next
+	}
+}
+package main
+
+import "sys/string"
+
+// tuiBytesText returns the first length bytes of buffer as text.
+func tuiBytesText(buffer [1024]ui8, length i32) (text str) {
+	var bytes []ui8
+	for i := 0; i < length; i++ {
+		bytes = append(bytes, buffer[i])
+	}
+	text = ""
+	if length > 0 {
+		text = string.StringOfBytes(bytes)
+	}
+}
+package main
+
+import "sys/compiler"
+import "sys/cxir"
+import "sys/string"
+
+// tuiSourceRun compiles source, named name, with the compiler library and
+// runs the image on the vm. Its output goes to the terminal, and it reads
+// the terminal with the terminal library like the TUI does.
+func tuiSourceRun(name str, source str) { global TuiCodeDim, TuiCodeRed
+	var sourceBytes []ui8 = string.BytesOfString(source)
+	var nameBytes []ui8 = string.BytesOfString(name)
+	if len(sourceBytes) > 65535 || len(nameBytes) > 255 {
+		tuiPrint(TuiCodeRed, "the program or its name is too long, at most 65535 and 255 bytes")
+		return
+	}
+	var sourceArray [65536]ui8
+	for i := 0; i < len(sourceBytes); i++ {
+		sourceArray[i] = sourceBytes[i]
+	}
+	var nameArray [256]ui8
+	for n := 0; n < len(nameBytes); n++ {
+		nameArray[n] = nameBytes[n]
+	}
+	var file i32 = compiler.CxCompilerSourceFileAppend(cxir.CxStringPoolTextAppend(nameArray, len(nameBytes)), sourceArray, len(sourceBytes))
+	var image i64 = compiler.CxCompilerProgramCompile()
+	var errors i32 = compiler.CxCompilerErrorCountGet()
+	if image <= 0L || errors > 0 {
+		tuiPrint(TuiCodeRed, joinStrings([]str{name, " does not compile, ", i32.str(errors), " errors"}))
+		var message [1024]ui8
+		for e := 0; e < errors; e++ {
+			var length i32 = compiler.CxCompilerErrorMessageRead(e, message)
+			tuiPrint(TuiCodeRed, joinStrings([]str{"  line ", i32.str(compiler.CxCompilerErrorSourceLineGet(e)), ": ", tuiBytesText(message, length)}))
+		}
+		return
+	}
+	tuiPrint(TuiCodeDim, joinStrings([]str{"running ", name}))
+	var code i32 = cxir.CxProgramImageRun(image)
+	tuiPrint(TuiCodeDim, joinStrings([]str{name, " ended with code ", i32.str(code)}))
+	var released i32 = cxir.CxProgramImageRelease(image)
+}
+package main
+
+import "sys/os"
+
+// tuiFileRun runs the CX program in the sandbox file path.
+func tuiFileRun(path str) { global TuiCodeRed
+	source, found := os.ReadAllText(path)
+	if !found {
+		tuiPrint(TuiCodeRed, joinStrings([]str{"cannot read ", path}))
+		return
+	}
+	tuiSourceRun(path, source)
+}
+package main
+
+import "sys/os"
+import "sys/string"
+
+// tuiProgramsList lists the example programs, the files of the sandbox
+// root whose names end in .cx.txt.
+func tuiProgramsList() { global TuiCodeDim
+	listing, listed := os.DirectoryList(".")
+	var lines []str = splitLines(listing)
+	var count i32 = 0
+	for i := 0; i < len(lines); i++ {
+		var name str = lines[i]
+		var length i32 = string.ByteLength(name)
+		if length > 7 && string.EqualityByByteValue(string.SubstringByByteRange(name, length - 7, length), ".cx.txt") {
+			tuiPrint(TuiCodeDim, string.Concatenation("  /run ", name))
+			count = count + 1
+		}
+	}
+	if count == 0 {
+		tuiPrint(TuiCodeDim, "  no example programs here")
+	}
+}
+package main
+
+import "sys/string"
+
+// tuiSourceType reads the lines of a typed program up to a line holding a
+// single . and runs it.
+func tuiSourceType() { global TuiCodeDim
+	tuiPrint(TuiCodeDim, "enter the program, then a line with a single . to run it")
+	var source str = ""
+	tuiPrompt("cx|")
+	line, found := tuiLineRead()
+	for found && !string.EqualityByByteValue(line, ".") {
+		source = joinStrings([]str{source, line, "\n"})
+		tuiPrompt("cx|")
+		line, found = tuiLineRead()
+	}
+	tuiSourceRun("typed.cx", source)
+}
+package main
+
+import "sys/string"
+
+// tuiAgentTurn hands one typed message to the agent through its inbound
+// wrapper, so record and replay keep working: live and record take the
+// message, and replay takes the recorded one instead.
+func tuiAgentTurn(text str) { global gTuiState, gWrapperState, TuiCodeDim
+	gTuiState.turns = gTuiState.turns + 1
+	gTuiState.turnModelRounds = 0
+	gWrapperState.inboundLines = []str{string.Concatenation(tuiAgentInboundPrefix(), tapeEscape(text))}
+	gWrapperState.inboundPosition = 0
+	message, found := inboundNext()
+	if !found {
+		tuiPrint(TuiCodeDim, "the tape holds no further message")
+		return
+	}
+	tuiAgentProcess(message)
+	tuiPrint(TuiCodeDim, joinStrings([]str{"turn ", i32.str(gTuiState.turns), " done after ", i32.str(gTuiState.turnModelRounds), " model rounds"}))
+}
+package main
+
+// tuiAgentEnd ends the inbound queue the way the agent loop does, so a
+// recorded tape ends in inbound-end and a replay reads it.
+func tuiAgentEnd() { global gWrapperState
+	var none []str
+	gWrapperState.inboundLines = none
+	gWrapperState.inboundPosition = 0
+	message, found := inboundNext()
+}
+package main
+
+import "sys/string"
+import "sys/time"
+
+// tuiRun is the TUI: it shows the conversation, reads each typed line and
+// hands it to the agent or runs the command it names, until /quit or the
+// end of the input.
+func tuiRun(agentName str) { global gTuiState, TuiCodeBold, TuiCodeDim, TuiCodeClear
+	gTuiState.agentName = agentName
+	gTuiState.startNano = time.UnixNano()
+	tuiPrint(TuiCodeBold, joinStrings([]str{"cx-tui, chatting with ", agentName}))
+	tuiPrint(TuiCodeDim, "enter a message, or /help")
+	tuiPrompt("you>")
+	line, found := tuiLineRead()
+	for found && !string.EqualityByByteValue(line, "/quit") {
+		if string.EqualityByByteValue(line, "/help") {
+			tuiHelp()
+		} else if string.EqualityByByteValue(line, "/clear") {
+			printf("%s", TuiCodeClear)
+		} else if string.EqualityByByteValue(line, "/programs") {
+			tuiProgramsList()
+		} else if string.EqualityByByteValue(line, "/cx") {
+			tuiSourceType()
+		} else if string.ByteIndexOfFirstSubstring(line, "/run ") == 0 {
+			tuiFileRun(string.TrimSurroundingWhitespace(string.SubstringByByteRange(line, 5, string.ByteLength(line))))
+		} else if string.ByteLength(string.TrimSurroundingWhitespace(line)) > 0 {
+			tuiAgentTurn(line)
+		}
+		tuiPrompt("you>")
+		line, found = tuiLineRead()
+	}
+	tuiAgentEnd()
+	tuiPrint(TuiCodeDim, joinStrings([]str{"\nsession ended after ", i32.str(gTuiState.turns), " turns and ", i32.str(gTuiState.modelRounds), " model rounds"}))
+}
