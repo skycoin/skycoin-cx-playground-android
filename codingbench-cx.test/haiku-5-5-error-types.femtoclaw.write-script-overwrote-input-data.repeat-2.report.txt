@@ -1,1 +1,0 @@
-`string.Split` doesn't exist and `ParseDecimalI32` returns one value, so I'll split lines by hand and check the digits myself before parsing.

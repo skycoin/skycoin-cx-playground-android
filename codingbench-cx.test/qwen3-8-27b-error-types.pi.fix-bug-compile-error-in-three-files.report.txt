@@ -1,3 +1,0 @@
-
-
-Fixed. The broken file was `src/c.cx` — its `three()` function ended with the incomplete expression `r = 3 +`. Changed it to `r = 3`, so `one() + two() + three()` = 6 is printed, and the check passes.

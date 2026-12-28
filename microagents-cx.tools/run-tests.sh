@@ -45,6 +45,7 @@ else
 	set --
 fi
 
+sh "$root/microagents-cx.tools/codingbench-runs-fetch.sh"
 cd "$root"
 status=0
 "$runner" --enable=file,osproc microagents-cx.tools/run-tests.cx microagents-cx.tools/run-tests-files.cx microagents-cx.tools/run-tests-commands.cx "++cx=$cx" "++cc=${CC:-cc}" "++tests=${TESTS:-}" "$@" 2> "$build/run-tests-stderr.txt" || status=$?

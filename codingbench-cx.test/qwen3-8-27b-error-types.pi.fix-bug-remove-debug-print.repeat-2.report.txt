@@ -1,3 +1,0 @@
-
-
-Removed the `string.PrintLine("DEBUG name set")` line from /spiffs/main.cx. The rest is unchanged — it now only prints `Hi Ana`.

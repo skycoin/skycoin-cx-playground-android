@@ -1,5 +1,0 @@
-
-
-CHANGED: price.cx
-TESTS: ran
-RESULT: pass

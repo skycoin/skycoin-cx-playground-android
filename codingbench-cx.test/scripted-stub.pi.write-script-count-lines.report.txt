@@ -1,2 +1,0 @@
-Stub e895fed90ce4: the tools returned 1 result(s):
-Successfully wrote to /spiffs/count.cx

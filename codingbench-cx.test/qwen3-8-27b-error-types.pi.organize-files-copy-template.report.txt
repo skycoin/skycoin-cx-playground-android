@@ -1,3 +1,0 @@
-
-
-Done. Created `/spiffs/app.cx` with the message changed to `app ready`, and left `/spiffs/template.cx` untouched. Both checks pass.

@@ -1,4 +1,0 @@
-Stub 390214a033e8: the tools returned 2 result(s):
-Successfully wrote to /spiffs/report/data.cx
----
-Successfully wrote to /spiffs/report/main.cx

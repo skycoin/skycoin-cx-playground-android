@@ -1,3 +1,0 @@
-
-
-Fixed the typo. `greet.cx` now correctly prints "Hello, world".

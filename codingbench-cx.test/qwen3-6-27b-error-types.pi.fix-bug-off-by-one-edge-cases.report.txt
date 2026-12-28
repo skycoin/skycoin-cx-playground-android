@@ -1,3 +1,0 @@
-
-
-All four outputs now match the expected values: 3, 4, 1, and 0.

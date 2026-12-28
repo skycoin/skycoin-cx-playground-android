@@ -1,3 +1,0 @@
-
-
-Fixed. The loop now correctly sums 1 through 5 and prints 15.

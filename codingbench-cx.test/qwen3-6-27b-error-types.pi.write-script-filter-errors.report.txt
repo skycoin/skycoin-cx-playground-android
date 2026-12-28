@@ -1,1 +1,0 @@
-The script works correctly. It reads `log.txt`, prints each ERROR line with its 1-indexed line number, and outputs the total count.

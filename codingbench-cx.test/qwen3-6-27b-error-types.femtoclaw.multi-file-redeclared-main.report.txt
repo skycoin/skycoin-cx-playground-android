@@ -1,3 +1,0 @@
-
-
-Done. Created `/spiffs/stats.cx` with the `mean` function that sums the values and divides by the count (integer division, which rounds down). Both checks pass.

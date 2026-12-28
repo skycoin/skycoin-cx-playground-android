@@ -1,2 +1,0 @@
-Stub eacc40d2b240: the tools returned 1 result(s):
-Successfully wrote to /spiffs/main.cx
