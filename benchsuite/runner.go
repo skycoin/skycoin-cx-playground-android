@@ -16,8 +16,9 @@ import (
 	"github.com/skycoin/skycoin-cx-playground-android/cxrun"
 )
 
-// AppVersion is the version of the playground reported in results.
-const AppVersion = "0.2.0"
+// AppVersion is the version of the playground reported in results. The
+// Makefile sets it from version.properties.
+var AppVersion = "dev"
 
 // Executors are the executors each benchmark runs on, in order.
 var Executors = []cxrun.Executor{cxrun.ExecutorOld, cxrun.ExecutorVm}
