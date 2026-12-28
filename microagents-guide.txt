@@ -253,18 +253,18 @@ not installed or run on a phone or emulator):
 
 Set the model backend on the phone (decision D137, built):
   1. Open the app, tap "settings" on the app list. The screen is
-     titled "Model backend".
+     titled "Settings".
   2. Choose a provider button:
-       [backend]    a backendstore serve on another machine. It keeps
+       [self-hosted] the default, a backendstore serve you run. It keeps
                     the API key. URL: http://HOST:18080 (your
                     computer's address on the same network).
-       [anthropic] [openai] [openrouter]
+       [Anthropic] [OpenAI] [OpenRouter]
                     direct to the provider. Enter model and key. The
                     key stays in the app's private storage (mode 0600),
                     is never logged, and is shown only as its length.
   3. Tap [ save ]. [ forget key ] removes the key.
-  A phone cannot start backendstore, so use the backend option with the
-  server on a desktop, or a direct provider. Prefer the backend option:
+  A phone cannot start backendstore, so use the self-hosted option with the
+  server on a desktop, or a direct provider. Prefer the self-hosted option:
   the key then never lives on the phone.
   Run the server so the phone can reach it, for example
     backendstore serve -memo=false -listen :18080 ...
