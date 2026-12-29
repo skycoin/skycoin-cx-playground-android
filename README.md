@@ -180,10 +180,10 @@ app. An app of kind `thin` gets one program by address from one node.
 or loaded from its serialized form. It lists the system library calls
 (file, net, osproc), the `app.NetDial` networks (udp, tcp, or unknown when
 the name is not a constant), the imports, the opcode sets (core, app from
-opcode 4096, library) and IR problems such as a call of a missing function.
+opcode 65536, library) and IR problems such as a call of a missing function.
 A policy says what is allowed. `PolicyFetched`, for programs from the
-network, blocks the `os`, `osproc` and `net` imports and every system
-library, and `PolicyBundled` allows everything. The report is one monospaced
+network, blocks the `os`, `osproc` and `net` imports and the system
+libraries but clock and random, and `PolicyBundled` allows everything. The report is one monospaced
 line per check:
 
 ```

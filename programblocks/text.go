@@ -3,6 +3,7 @@ package programblocks
 import (
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -15,9 +16,9 @@ import (
 // form" in docs/ProgramDistribution.md. Offsets, block IDs and the packing
 // map follow from the sizes, so the text leaves them out.
 var (
-	textSectionManifest = textsections.TextSection{TextSectionName: "manifest", TextSectionColumns: []string{"date", "pack_length", "merkle_hash"}}
-	textSectionFiles    = textsections.TextSection{TextSectionName: "files", TextSectionColumns: []string{"file_hash", "size", "block_size", "merkle_hash", "path"}}
-	textSectionBlocks   = textsections.TextSection{TextSectionName: "blocks", TextSectionColumns: []string{"block_hash", "size"}}
+	textSectionManifest = textsections.TextSection{TextSectionName: "manifest", TextSectionColumns: []textsections.TextSectionColumnName{"date", "pack_length", "merkle_hash"}}
+	textSectionFiles    = textsections.TextSection{TextSectionName: "files", TextSectionColumns: []textsections.TextSectionColumnName{"file_hash", "size", "block_size", "merkle_hash", "path"}}
+	textSectionBlocks   = textsections.TextSection{TextSectionName: "blocks", TextSectionColumns: []textsections.TextSectionColumnName{"block_hash", "size"}}
 )
 
 // EncodeText returns the text form of m, the data of its envelope before
@@ -25,7 +26,7 @@ var (
 func (m *Manifest) EncodeText() []byte {
 	sections := []textsections.TextSection{textSectionManifest, textSectionFiles, textSectionBlocks}
 	entry := func(fields ...string) textsections.TextSectionEntry {
-		return textsections.TextSectionEntry{TextSectionEntryText: strings.Join(fields, " ")}
+		return textsections.TextSectionEntry{TextSectionEntryText: textsections.TextSectionEntryLineText(strings.Join(fields, " "))}
 	}
 	sections[0].TextSectionEntries = []textsections.TextSectionEntry{entry(u64(m.Date), u64(m.PackLength), m.MerkleHash.String())}
 	sections[1].TextSectionEntries = make([]textsections.TextSectionEntry, 0, len(m.Files))
@@ -55,9 +56,9 @@ func DecodeText(text []byte) (*Manifest, error) {
 		return nil, fmt.Errorf("%w: %d sections, want %d", ErrMalformed, len(sections), len(want))
 	}
 	for i, s := range sections {
-		if s.TextSectionName != want[i].TextSectionName || strings.Join(s.TextSectionColumns, " ") != strings.Join(want[i].TextSectionColumns, " ") {
+		if s.TextSectionName != want[i].TextSectionName || !slices.Equal(s.TextSectionColumns, want[i].TextSectionColumns) {
 			return nil, fmt.Errorf("%w: section %d is [%s] %s, want [%s] %s", ErrMalformed, i+1, s.TextSectionName,
-				strings.Join(s.TextSectionColumns, " "), want[i].TextSectionName, strings.Join(want[i].TextSectionColumns, " "))
+				columnsText(s.TextSectionColumns), want[i].TextSectionName, columnsText(want[i].TextSectionColumns))
 		}
 	}
 	p := &textFieldParser{}
@@ -132,7 +133,7 @@ func (p *textFieldParser) fields(e textsections.TextSectionEntry, n int) []strin
 		return nil
 	}
 	p.line = e.TextSectionEntryLine
-	f := strings.SplitN(e.TextSectionEntryText, " ", n)
+	f := strings.SplitN(string(e.TextSectionEntryText), " ", n)
 	if len(f) != n {
 		p.fail(e, "%d fields, want %d", len(f), n)
 		return nil
@@ -177,4 +178,12 @@ func (p *textFieldParser) hash(s string) Hash {
 	}
 	copy(h[:], b)
 	return h
+}
+
+func columnsText(columns []textsections.TextSectionColumnName) string {
+	names := make([]string, len(columns))
+	for i, column := range columns {
+		names[i] = string(column)
+	}
+	return strings.Join(names, " ")
 }

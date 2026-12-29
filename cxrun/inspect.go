@@ -10,15 +10,15 @@ import (
 
 // AppOpcodeBase is the first opcode of the app package. Every opcode from
 // it up is one of the app calls this package registers.
-const AppOpcodeBase = opcodeBase
+const AppOpcodeBase = cxast.ExtensionFunctionCodeFirst
 
 // InspectSource compiles the .cx files in files, entry first, as RunWith
 // does, and calls inspect with the compiled program without running it.
 // The program is only valid during the call.
 func InspectSource(files map[string][]byte, entry string, inspect func(*cxast.CXProgram) error) error {
 	var msgs bytes.Buffer
-	err := compileWith(files, entry, Options{}, nil, &msgs, func() error {
-		return inspect(actions.AST)
+	err := compileWith(files, entry, Options{}, nil, &msgs, func(prgrm *cxast.CXProgram) error {
+		return inspect(prgrm)
 	})
 	if err == ErrCompile {
 		return fmt.Errorf("%w\n%s", err, msgs.Bytes())
@@ -37,7 +37,7 @@ func InspectIR(program []byte, inspect func(*cxast.CXProgram) error) (err error)
 			err = fmt.Errorf("cx panic: %v", r)
 		}
 	}()
-	resetCompiler()
+	cxast.ProgramMemoryRelease(actions.AST)
 	prgrm, err := cxast.Deserialize(program, nil)
 	if err != nil {
 		return err

@@ -7,8 +7,7 @@ imports os
 blocked imports os
 opcode sets core 1, library 1
 ir checks ok
-sandbox violations 3
+sandbox violations 2
   import os is blocked
-  opcode set library is not allowed (1 operations)
   library file is not allowed
 verdict refused

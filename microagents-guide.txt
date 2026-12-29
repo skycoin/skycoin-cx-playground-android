@@ -167,7 +167,7 @@ Step 5. Start an agent. Run from WORK, with the backend already running.
 
   Direct start without the chat program (one message, see 3b):
 
-    $CX --enable=file,net,osproc $A/femtoclaw-cx ++p="your request" \
+    $CX --enable=file,net,osproc,clock $A/femtoclaw-cx ++p="your request" \
         ++backend=http://localhost:18080 ++client=$BS
 
   Same for $A/mimiclaw-cx and $A/zclaw-cx.
@@ -188,13 +188,13 @@ Under node (verified):
 
   Build cx.wasm:
     cd $CXREPO
-    GOOS=js GOARCH=wasm go build -o cx.wasm ./t11-cx-command-cx
+    GOOS=js GOARCH=wasm go build -o cx.wasm ./t8-cx-command-cx
   (make test-wasm builds it as bin/cx.wasm and also runs checks.)
   Needs node. Replay an agent from a recorded tape:
 
     cd WORK     (holds run.tape, see 3d for how to make one)
     CX_WASM=$CXREPO/cx.wasm sh $A/microagents-cx.tools/cx-wasm.sh \
-      --enable=file,net,osproc $A/mimiclaw-cx \
+      --enable=file,net,osproc,clock $A/mimiclaw-cx \
       ++p="the exact same request" ++mode=replay ++tape=run.tape
 
   The script runs cx.wasm under node with the file system on disk. The
@@ -349,13 +349,13 @@ private folder, not a shared folder.
   Record one run (here against the stub, so free):
 
     cd WORK
-    $CX --enable=file,net,osproc $A/zclaw-cx ++p="REQUEST" \
+    $CX --enable=file,net,osproc,clock $A/zclaw-cx ++p="REQUEST" \
         ++backend=http://localhost:18080 ++client=$BS \
         ++mode=record ++tape=run.tape
 
   Replay it, same REQUEST, no backend needed:
 
-    $CX --enable=file,net,osproc $A/zclaw-cx ++p="REQUEST" \
+    $CX --enable=file,net,osproc,clock $A/zclaw-cx ++p="REQUEST" \
         ++mode=replay ++tape=run.tape ++client=$BS
   (verified: identical output, exit 0, for femtoclaw, mimiclaw, zclaw)
   Use the same ++code-tools in both, or the request differs.
@@ -376,7 +376,7 @@ private folder, not a shared folder.
     TOOLS="$BS tool -cx $CX -spiffs spiffs"
 
   femtoclaw: write hello.cx and run it.
-    $CX --enable=file,net,osproc $A/femtoclaw-cx \
+    $CX --enable=file,net,osproc,clock $A/femtoclaw-cx \
       ++p='Write hello.cx and run it. [[tool write_file {"path":"/spiffs/hello.cx","content":"package main\n\nimport \"sys/string\"\n\nfunc main() {\n\tstring.PrintLine(\"Hello from femtoclaw\")\n}\n"}]] [[then]] [[tool run_cx {"files":["/spiffs/hello.cx"]}]]' \
       ++backend=http://localhost:18080 ++client=$BS \
       ++code-tools=run_cx "++tool-command=$TOOLS"
@@ -390,7 +390,7 @@ private folder, not a shared folder.
   mimiclaw: same command with $A/mimiclaw-cx. (verified)
 
   zclaw: a hardware-style request.
-    $CX --enable=file,net,osproc $A/zclaw-cx \
+    $CX --enable=file,net,osproc,clock $A/zclaw-cx \
       ++p='Set GPIO 2 high, note it, report health. [[tool gpio_write {"pin":2,"state":1}]] [[then]] [[tool memory_set {"key":"u_note","value":"led on"}]] [[then]] [[tool get_health {}]]' \
       ++backend=http://localhost:18080 ++client=$BS
   Result (verified): the last tool answers

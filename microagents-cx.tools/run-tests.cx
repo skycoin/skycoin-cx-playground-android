@@ -4,7 +4,7 @@ package main
 // FAIL or SKIP line per test. run-tests.sh builds the tools and starts it
 // from the repository root:
 //
-//	cx --enable=file,osproc microagents-cx.tools/run-tests.cx ++cx=CX
+//	cx --enable=file,osproc,clock microagents-cx.tools/run-tests.cx ++cx=CX
 //
 // ++cx is the cx under test, ++tests=PREFIX runs only the tests whose name,
 // such as zclaw/pair-, starts with PREFIX, and ++cx-wasm=1 says that ++cx is
@@ -170,7 +170,7 @@ func runText(name str) (text str) { global gRunRelative
 }
 
 func portCommand(agent str, arguments str) (command str) { global gCx
-	command = joinStrings([]str{quote(gCx), " --enable=file,net,osproc ", quote(repoPath(string.Concatenation(agent, "-cx"))), " ", arguments})
+	command = joinStrings([]str{quote(gCx), " --enable=file,net,osproc,clock ", quote(repoPath(string.Concatenation(agent, "-cx"))), " ", arguments})
 }
 
 // portReplay replays the port of agent from tape.txt in the run folder into

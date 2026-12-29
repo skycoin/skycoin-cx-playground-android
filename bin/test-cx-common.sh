@@ -9,11 +9,11 @@ cxBuild() {
 	if [ -n "${CX:-}" ]; then
 		cx=$CX
 	elif [ -n "${SKYCOIN_CX_DIR:-}" ]; then
-		(cd "$SKYCOIN_CX_DIR" && go build -o "$build/cx" ./t11-cx-command-cx) || exit 1
+		(cd "$SKYCOIN_CX_DIR" && go build -o "$build/cx" ./t8-cx-command-cx) || exit 1
 		cx=$build/cx
 	else
-		GOBIN="$build" go install "github.com/skycoin/skycoin-cx/t11-cx-command-cx@${SKYCOIN_CX_VERSION:-main}" || exit 1
-		mv "$build/t11-cx-command-cx" "$build/cx"
+		GOBIN="$build" go install "github.com/skycoin/skycoin-cx/t8-cx-command-cx@${SKYCOIN_CX_VERSION:-main}" || exit 1
+		mv "$build/t8-cx-command-cx" "$build/cx"
 		cx=$build/cx
 	fi
 }

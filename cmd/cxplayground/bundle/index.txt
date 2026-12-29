@@ -3,9 +3,9 @@
 3 89c2d1f0d8a4fe7baef8f5ff2e9c1dd62ca1949bb2040dbec4a2cd63d1ae4e4a cached 1228 Benchmark: loops
 4 6c077e251fbbf13bda456068df2991e3fbcc5d6309aa7c8adffa390ac41b8dd0 cached 606 Benchmark: recursive fib
 5 33bf3a16191d99ba8a42423e3e63895ebbc4d697a4e9fb4b8a48d8631c14e910 cached 1931 Benchmark: skycoin-cx classics
-6 14ecf639d96a9717c39c918c51ce6bf3752da09aafc4bedd35934c98e20170b0 cached 6863 CX IR: fib 0 to 14
-7 fa9802dabd02b8d00226453fde2ed007685d0e9d3ee537486b47db0f20d39d31 cached 14409 CX IR: key input
-8 e5f0586b3134064edc6fb225e5cab4ecaf51c6027b9503aa884bf8c4f46d01d4 cached 78445 CX IR: primes
+6 00a4f79c88da4bc84a60bb2c956e09e8d5669ac88e8051c89df8520ef39e8caf cached 6948 CX IR: fib 0 to 14
+7 bd53b27366bd6c749ceab26b431ee84939ba09535649fc934dbaf0cc1a618995 cached 14464 CX IR: key input
+8 5b768387d70c0efe02ed827b86084ce24ef14907a2d2f5f6fc84548e32d4c506 cached 78530 CX IR: primes
 9 8e3f9215ffbd693728f786ad5831f7389decdefa4d3ecf3056aab570cccb603a cached 301 CX source: fib 0 to 14
 10 f910e4c42f272168aa1ea4e007eb0b2ca18e1789497b341a9c892132d85b5684 cached 3069 CX source: primes
 11 da03dd9ac88915fd5068c361e662f133ca2670e1794c0bb5f5874e6bc5078bd6 cached 132515 Femtoclaw TUI

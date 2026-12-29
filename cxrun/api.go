@@ -3,57 +3,51 @@ package cxrun
 import (
 	"fmt"
 
-	types "github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
+	constants "github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 	cxast "github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 	actions "github.com/skycoin/skycoin-cx/t4-cx-compiler-astbuild"
+	"github.com/skycoin/skycoin-cx/t4-cx-runtime-extension"
 )
-
-// Opcode numbers for the app package. skycoin-cx only registers the opcodes
-// of its own table, so these sit above it and run on the old executor.
-const opcodeBase = 4096
 
 // Constant codes for the app package, clear of the ranges skycoin-cx uses.
 const constBase = 0x7F000000
 
-type handler = func(*cxast.CXProgram, []cxast.CXValue, []cxast.CXValue)
+type handler = cxast.OpcodeGoFunction
 
-func register(p *cxast.CXProgram) {
-	f32 := cxast.ConstCXArgF32
-	i32 := cxast.ConstCXArgI32
-	str := cxast.ConstCXArgStr
-	boolean := cxast.ConstCXArgBool
-	rgba := []*cxast.CXArgument{f32, f32, f32, f32}
-	in := func(a ...*cxast.CXArgument) []*cxast.CXArgument { return a }
-	cat := func(a, b []*cxast.CXArgument) []*cxast.CXArgument {
-		return append(append([]*cxast.CXArgument{}, a...), b...)
-	}
-	code := opcodeBase
-	fn := func(name string, h handler, inputs, outputs []*cxast.CXArgument) {
-		registerHost(p, code, "app."+name, h, inputs, outputs)
-		code++
+// appRegister registers the functions and constants of the app package.
+func appRegister() error {
+	const rgba = " f32 f32 f32 f32"
+	library := extension.Library{}
+	fn := func(name string, h handler, inputs, outputs string) {
+		library.LibraryFunctions = append(library.LibraryFunctions, extension.Function{
+			FunctionName: "app." + name, FunctionInputs: inputs, FunctionOutputs: outputs, FunctionRun: h,
+		})
 	}
 
-	fn("ScreenSize", opScreenSize, nil, in(i32, i32))
-	fn("Clear", opClear, in(f32, f32, f32), nil)
-	fn("Rect", opRect, cat(in(f32, f32, f32, f32), rgba), nil)
-	fn("Circle", opCircle, cat(in(f32, f32, f32), rgba), nil)
-	fn("Line", opLine, cat(in(f32, f32, f32, f32, f32), rgba), nil)
-	fn("Tri", opTri, cat(in(f32, f32, f32, f32, f32, f32), rgba), nil)
-	fn("Text", opText, cat(in(str, f32, f32, f32), rgba), nil)
-	fn("Frame", opFrame, nil, nil)
-	fn("PollEvent", opPollEvent, nil, in(i32, f32, f32, i32))
-	fn("ShowKeyboard", opShowKeyboard, nil, nil)
-	fn("HideKeyboard", opHideKeyboard, nil, nil)
-	fn("ShouldClose", opShouldClose, nil, in(boolean))
-	fn("Rune", opRune, in(i32), in(str))
-	fn("CellSize", opCellSize, nil, in(f32, f32))
-	fn("NetDial", opNetDial, in(str, str), in(i32, str))
-	fn("NetSend", opNetSend, in(i32, str), in(str))
-	fn("NetRecv", opNetRecv, in(i32, i32), in(str, str))
-	fn("NetClose", opNetClose, in(i32), nil)
-	fn("ProgramFile", opProgramFile, in(str, cxast.Slice(types.UI8)), in(boolean))
-	fn("ProgramSigner", opProgramSigner, in(str, boolean), in(boolean))
-	fn("ModelRequest", opModelRequest, in(str), in(i32, str))
+	fn("ScreenSize", opScreenSize, "", "i32 i32")
+	fn("Clear", opClear, "f32 f32 f32", "")
+	fn("Rect", opRect, "f32 f32 f32 f32"+rgba, "")
+	fn("Circle", opCircle, "f32 f32 f32"+rgba, "")
+	fn("Line", opLine, "f32 f32 f32 f32 f32"+rgba, "")
+	fn("Tri", opTri, "f32 f32 f32 f32 f32 f32"+rgba, "")
+	fn("Text", opText, "str f32 f32 f32"+rgba, "")
+	fn("Frame", opFrame, "", "")
+	fn("PollEvent", opPollEvent, "", "i32 f32 f32 i32")
+	fn("ShowKeyboard", opShowKeyboard, "", "")
+	fn("HideKeyboard", opHideKeyboard, "", "")
+	fn("ShouldClose", opShouldClose, "", "bool")
+	fn("Rune", opRune, "i32", "str")
+	fn("CellSize", opCellSize, "", "f32 f32")
+	fn("NetDial", opNetDial, "str str", "i32 str")
+	fn("NetSend", opNetSend, "i32 str", "str")
+	fn("NetRecv", opNetRecv, "i32 i32", "str str")
+	fn("NetClose", opNetClose, "i32", "")
+	fn("ProgramFile", opProgramFile, "str []ui8", "bool")
+	fn("ProgramSigner", opProgramSigner, "str bool", "bool")
+	fn("ModelRequest", opModelRequest, "str", "i32 str")
+	if err := extension.LibraryRegister(library); err != nil {
+		return err
+	}
 
 	for i, c := range []struct {
 		name string
@@ -68,8 +62,9 @@ func register(p *cxast.CXProgram) {
 		{"KEY_BACKSPACE", KeyBackspace},
 		{"KEY_ENTER", KeyEnter},
 	} {
-		actions.ConstI32Add(constBase+i, "app."+c.name, c.v)
+		actions.ConstI32Add(constBase+i, constants.CXBuiltinName("app."+c.name), c.v)
 	}
+	return nil
 }
 
 func color(p *cxast.CXProgram, in []cxast.CXValue, c *Cmd) {
@@ -108,7 +103,7 @@ func opClear(p *cxast.CXProgram, in []cxast.CXValue, _ []cxast.CXValue) {
 }
 
 func opText(p *cxast.CXProgram, in []cxast.CXValue, _ []cxast.CXValue) {
-	c := Cmd{Kind: CmdText, Text: in[0].StrGet(p)}
+	c := Cmd{Kind: CmdText, Text: string(in[0].StrGet(p))}
 	c.P[0], c.P[1], c.Width = in[1].F32Get(p), in[2].F32Get(p), in[3].F32Get(p)
 	color(p, in[4:], &c)
 	cmds = append(cmds, c)
@@ -148,75 +143,9 @@ type ExitError struct{ Code int32 }
 
 func (e *ExitError) Error() string { return fmt.Sprintf("os.Exit(%d)", e.Code) }
 
-// opExit stops the run loop with a panic that the loop records and
-// runCompiledOn turns into an ExitError.
-func opExit(p *cxast.CXProgram, in []cxast.CXValue, _ []cxast.CXValue) {
-	panic(&ExitError{Code: in[0].I32Get(p)})
-}
-
 // opRune turns a key code into text. CX's sprintf has no %c.
 func opRune(p *cxast.CXProgram, in []cxast.CXValue, out []cxast.CXValue) {
-	out[0].StrSet(p, string(rune(in[0].I32Get(p))))
-}
-
-// hostOpcode is one opcode of the app package, outside the opcode table of
-// skycoin-cx.
-type hostOpcode struct {
-	hostHandler handler
-	hostInputs  []*cxast.CXArgument
-	hostOutputs []*cxast.CXArgument
-}
-
-// hostOpcodes holds the app opcodes by code minus opcodeBase.
-var hostOpcodes []hostOpcode
-
-// registerHost adds an app opcode. cxast.NativeFunctionHost gives the
-// compiler its native and hostDispatch runs it.
-func registerHost(p *cxast.CXProgram, code int, name string, h handler, inputs, outputs []*cxast.CXArgument) {
-	if inputs == nil {
-		inputs = []*cxast.CXArgument{}
-	}
-	if outputs == nil {
-		outputs = []*cxast.CXArgument{}
-	}
-	for len(hostOpcodes) <= code-opcodeBase {
-		hostOpcodes = append(hostOpcodes, hostOpcode{})
-	}
-	hostOpcodes[code-opcodeBase] = hostOpcode{hostHandler: h, hostInputs: inputs, hostOutputs: outputs}
-	cxast.NativeNames.NativeNameIndexAdd(code, name)
-}
-
-// hostOpcodeOf returns the app opcode code names, or nil.
-func hostOpcodeOf(code int) *hostOpcode {
-	if code < opcodeBase || code-opcodeBase >= len(hostOpcodes) || hostOpcodes[code-opcodeBase].hostHandler == nil {
-		return nil
-	}
-	return &hostOpcodes[code-opcodeBase]
-}
-
-// hostNativeFunction is cxast.NativeFunctionHost for the app opcodes.
-func hostNativeFunction(p *cxast.CXProgram, code int) *cxast.CXNativeFunction {
-	op := hostOpcodeOf(code)
-	if op == nil {
-		return nil
-	}
-	return &cxast.CXNativeFunction{AtomicOPCode: code, Inputs: op.hostInputs, Outputs: op.hostOutputs}
-}
-
-// hostDispatch returns the opcode switch of cx with os.Exit stopping the run
-// loop and the app opcodes added.
-func hostDispatch(core cxast.OpcodeDispatchFunction, exitCode int) cxast.OpcodeDispatchFunction {
-	return func(p *cxast.CXProgram, code int, in []cxast.CXValue, out []cxast.CXValue) bool {
-		if code == exitCode {
-			opExit(p, in, out)
-			return true
-		}
-		if op := hostOpcodeOf(code); op != nil {
-			op.hostHandler(p, in, out)
-			return true
-		}
-		return core(p, code, in, out)
-	}
+	out[0].StrBytesSet(p, []byte(string(rune(in[0].I32Get(p)))))
 }
 
 // programFile receives the files app.ProgramFile hands over during a run,
@@ -230,7 +159,7 @@ func opProgramFile(p *cxast.CXProgram, in []cxast.CXValue, out []cxast.CXValue) 
 	accepted := false
 	if programFile != nil {
 		data := append([]byte(nil), cxast.SliceElementsGet(p, in[1].PtrGet(p), 1)...)
-		accepted = programFile(in[0].StrGet(p), data)
+		accepted = programFile(string(in[0].StrGet(p)), data)
 	}
 	out[0].BoolSet(p, accepted)
 }
@@ -246,7 +175,7 @@ func opProgramSigner(p *cxast.CXProgram, in []cxast.CXValue, out []cxast.CXValue
 	trusted := in[1].BoolGet(p)
 	run := trusted
 	if programSigner != nil {
-		run = programSigner(in[0].StrGet(p), trusted)
+		run = programSigner(string(in[0].StrGet(p)), trusted)
 	}
 	out[0].BoolSet(p, run)
 }
@@ -261,8 +190,8 @@ func opModelRequest(p *cxast.CXProgram, in []cxast.CXValue, out []cxast.CXValue)
 	var status int32
 	reply := ""
 	if modelRequest != nil {
-		status, reply = modelRequest(in[0].StrGet(p))
+		status, reply = modelRequest(string(in[0].StrGet(p)))
 	}
 	out[0].I32Set(p, status)
-	out[1].StrSet(p, reply)
+	out[1].StrBytesSet(p, []byte(reply))
 }

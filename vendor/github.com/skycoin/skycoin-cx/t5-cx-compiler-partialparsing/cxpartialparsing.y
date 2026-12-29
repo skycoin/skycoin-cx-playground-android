@@ -5,6 +5,7 @@
 	    "github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 	    "github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 	    "github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
+	    "github.com/skycoin/skycoin-cx/t0-cx-core-syspackages"
 	    stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 		"github.com/skycoin/skycoin-cx/t4-cx-compiler-astbuild"
 	)
@@ -12,7 +13,7 @@
         /*
         This is a computer generated file
         - partialparsing.go is generated from partialparsing.y via 
-        - go tool goyacc -o t5-cx-compiler-partialparsing/cxpartialparsing.go t5-cx-compiler-partialparsing/cxpartialparsing.y
+        - go tool goyacc -o t5-cx-compiler-partialparsing/partial-parser-yacc.go t5-cx-compiler-partialparsing/cxpartialparsing.y
         */
 
 	// OBJMODEL: *CxIrState passed as a parameter, owned by main, phase 5 #372.
@@ -21,20 +22,23 @@
 
 	// VIOLATION: state outside State. Owner: t5-cx-compiler-partialparsing; moves to ParseMng in phase 2.
 	var lineNo int = -1
-	var replMode bool = false
-	var inREPL bool = false
-	var inFn bool = false
-	var fileName string
+
+	// CXSourceText is the source text of a CX file.
+	type CXSourceText string
 
 	// Parse() is the function that is called from main().
 	// It is needed because yyParse is not exported.
-	func Parse(code string) int {
+	func Parse(code CXSourceText) int {
 		yyErrorVerbose = true
-		codeBuf := bytes.NewBufferString(code)
+		codeBuf := bytes.NewBuffer([]byte(code))
 		return yyParse(LexerNew(codeBuf))
 	}
 
 	func PreFunctionDeclaration (fnIdx ast.CXFunctionGid, inputs []*ast.CXArgument, outputs []*ast.CXArgument) {
+		// A header without a package has its error already.
+		if fnIdx == ast.CXFunctionGidNil {
+			return
+		}
                 fn:=astbuild.AST.CxIrState.CXFunctionMng.CXFunctionGet(fnIdx)
 		// adding inputs, outputs
 		for _, inp := range inputs {
@@ -59,10 +63,15 @@
 	ui64 uint64
 	f32 float32
 	f64 float64
-	tok string
 	bool bool
-	string string
-	stringA []string
+
+	// identifier is the text of an IDENTIFIER token.
+	identifier ast.CXNameText
+	// importPath is the text of a STRING_LITERAL token, which the declaration
+	// pass reads only as the path of an import.
+	importPath syspackages.PackageImportPathText
+	// semicolonNewline says that a SEMICOLON token is a newline.
+	semicolonNewline bool
 	ints    []int
 
 	line int
@@ -96,8 +105,11 @@
 %token  <ui64>          UNSIGNED_LONG_LITERAL
 %token  <f32>           FLOAT_LITERAL
 %token  <f64>           DOUBLE_LITERAL
-%token  <tok>           FUNC OP LPAREN RPAREN LBRACE RBRACE LBRACK RBRACK IDENTIFIER
-                        VAR GLOBAL COMMA PERIOD COMMENT STRING_LITERAL PACKAGE IF ELSE FOR TYPSTRUCT STRUCT
+%token                  FUNC OP LPAREN RPAREN LBRACE RBRACE LBRACK RBRACK
+%token  <identifier>    IDENTIFIER
+%token                  VAR GLOBAL COMMA PERIOD COMMENT
+%token  <importPath>    STRING_LITERAL
+%token                  PACKAGE IF ELSE FOR TYPSTRUCT STRUCT
                         SEMICOLON NEWLINE
                         ASSIGN CASSIGN IMPORT RETURN GOTO GT_OP LT_OP GTEQ_OP LTEQ_OP EQUAL COLON NEW
                         EQUALWORD GTHANWORD LTHANWORD
@@ -113,7 +125,7 @@
                         GE_OP LE_OP EQ_OP NE_OP AND_OP OR_OP
                         ADD_ASSIGN AND_ASSIGN LEFT_ASSIGN MOD_ASSIGN
                         MUL_ASSIGN DIV_ASSIGN OR_ASSIGN RIGHT_ASSIGN
-                        SUB_ASSIGN XOR_ASSIGN
+                        SUB_ASSIGN XOR_ASSIGN ANDNOT_ASSIGN
                         BOOL F32 F64
                         I8 I16 I32 I64
                         STR
@@ -125,7 +137,7 @@
                         BASICTYPE
 
                         /* Removers */
-                        REM DEF EXPR FIELD CLAUSES OBJECT OBJECTS
+                        REM EXPR OBJECT OBJECTS
 
                         /* Debugging */
                         DSTACK DPROGRAM DSTATE
@@ -136,7 +148,6 @@
 
                         yyDefault
 
-%type   <tok>           unary_operator
 %type   <i>             type_specifier
 %type   <argument>      declaration_specifiers
 %type   <argument>      element_specifiers
@@ -185,6 +196,32 @@ global_declaration:
                 VAR global_var_spec SEMICOLON
         |       VAR LPAREN global_var_specs RPAREN SEMICOLON
         |       VAR LPAREN RPAREN SEMICOLON
+        |       CONST const_spec SEMICOLON
+        |       CONST LPAREN const_specs RPAREN SEMICOLON
+        |       CONST LPAREN RPAREN SEMICOLON
+                ;
+
+const_specs:
+                const_spec
+        |       const_specs SEMICOLON const_spec
+        |       const_specs SEMICOLON
+                ;
+
+// A const declaration declares globals that no statement assigns, as in Go
+// (https://go.dev/ref/spec#Constant_declarations).
+const_spec:
+                var_names declaration_specifiers
+                {
+			astbuild.ConstantsDeclarePassOne(Program, $1, $2, nil)
+                }
+        |       var_names declaration_specifiers ASSIGN var_values
+                {
+			astbuild.ConstantsDeclarePassOne(Program, $1, $2, varValues(yylex, $4))
+                }
+        |       var_names ASSIGN var_values
+                {
+			astbuild.ConstantsDeclarePassOne(Program, $1, nil, varValues(yylex, $3))
+                }
                 ;
 
 global_var_specs:
@@ -281,7 +318,7 @@ import_declaration:
                 }
         |       IMPORT IDENTIFIER PERIOD STRING_LITERAL SEMICOLON
                 {
-			astbuild.ImportScopedDeclare(Program, $4, $2, $<line>2, $<column>2, nil, CurrentFile, $<line>4, $<column>4)
+			astbuild.ImportScopedDeclare(Program, $4, astbuild.ImportScopeName($2), $<line>2, $<column>2, nil, CurrentFile, $<line>4, $<column>4)
                 }
         |       IMPORT LPAREN import_names RPAREN STRING_LITERAL SEMICOLON
                 {
@@ -289,7 +326,7 @@ import_declaration:
                 }
         |       IMPORT IDENTIFIER LPAREN import_names RPAREN STRING_LITERAL SEMICOLON
                 {
-			astbuild.ImportScopedDeclare(Program, $6, $2, $<line>2, $<column>2, astbuild.ImportScopedNamesTake(), CurrentFile, $<line>6, $<column>6)
+			astbuild.ImportScopedDeclare(Program, $6, astbuild.ImportScopeName($2), $<line>2, $<column>2, astbuild.ImportScopedNamesTake(), CurrentFile, $<line>6, $<column>6)
                 }
                 ;
 
@@ -311,12 +348,13 @@ function_header:
 			if pkg, err := Program.CurrentPackageGet(); err == nil {
 				_, fn := ast.FunctionMake(Program, Program.CXProgramNameIntern($2), CurrentFile, $<line>2)
 				fn.FileColumn = $<column>2
-				_,fnIdx:=pkg.FunctionAdd(Program,fn)
+				fnIdx:=pkg.FunctionAdd(Program,fn)
                                 pkg.CurrentFunction=fnIdx
 
                                 $$ = fnIdx
 			} else {
-				panic(err)
+				astbuild.CompileErrorStatementFailureAdd(Program, err)
+				$$ = ast.CXFunctionGidNil
 			}
                 }
         |       FUNC LPAREN parameter_type_list RPAREN IDENTIFIER
@@ -329,7 +367,7 @@ function_header:
 			if pkg, err := Program.CurrentPackageGet(); err == nil {
 				_, fn := ast.FunctionMake(Program, Program.CXProgramMethodNameIntern(receiverName, methodName), CurrentFile, $<line>5)
 				fn.FileColumn = $<column>5
-				_,fnIdx:=pkg.MethodAdd(Program,fn,receiverName,methodName)
+				fnIdx:=pkg.MethodAdd(Program,fn,receiverName,methodName)
                                 newFn:=Program.CxIrState.CXFunctionMng.CXFunctionGet(fnIdx)
                                 newFn.InputAdd(Program,receiver[0])
                                 
@@ -337,7 +375,8 @@ function_header:
 
                                 $$ = fnIdx
 			} else {
-				panic(err)
+				astbuild.CompileErrorStatementFailureAdd(Program, err)
+				$$ = ast.CXFunctionGidNil
 			}
                 }
         ;
@@ -414,7 +453,7 @@ parameter_declaration:
 			details := Program.CxIrState.CXArgumentDebugMng.CXArgumentDebugGet($2.ArgDetails)
 			// The parameter is at its name.
 			details.FileName, details.FileLine, details.FileColumn = CurrentFile, $<line>1, $<column>1
-			$2.Name = $1.Name
+			$2.NameGid = $1.NameGid
 			$2.Package = $1.Package
 			Program.CXArgBuilderRelease($1)
                         
@@ -428,43 +467,30 @@ declarator:     direct_declarator
 direct_declarator:
                 IDENTIFIER
                 {
-			if pkg, err := Program.CurrentPackageGet(); err == nil {
-				_, arg := ast.ArgumentMake(Program, stringpool.StringGidNil, CurrentFile, lineNo)
-				arg.TypeSet(valuetypes.UNDEFINED)
-				arg.Name = Program.CXProgramNameIntern($1)
-				arg.Package = ast.CXPackageIndex(pkg.Index)
-				$$ = arg
-			} else {
-				panic(err)
+			if _, err := Program.CurrentPackageGet(); err != nil {
+				astbuild.CompileErrorStatementFailureAdd(Program, err)
 			}
+			_, arg := ast.ArgumentMake(Program, stringpool.StringGidNil, CurrentFile, lineNo)
+			arg.TypeSet(valuetypes.UNDEFINED)
+			arg.NameGid = Program.CXProgramNameIntern($1)
+			arg.Package = Program.CurrentPackage
+			$$ = arg
                 }
 	|       LPAREN declarator RPAREN
                 { $$ = $2 }
                 ;
 
-id_list:	IDENTIFIER
+// id_list is the parameter or result types of a function type, any type a
+// declaration takes (skycoin-cx#895).
+id_list:	declaration_specifiers
 		{
-			arg := astbuild.DeclarationSpecifiersStruct(Program,$1, "", false, CurrentFile, $<line>1, $<column>1)
 			// OBJMODEL: state.CXArgumentMng (manager storage) or []CXArgumentGid, phase 4 #326.
 			// Now a slice of objects, site S1405.
-			$$ = []*ast.CXArgument{arg}
+			$$ = []*ast.CXArgument{$1}
 		}
-	|	type_specifier
+	|	id_list COMMA declaration_specifiers
 		{
-			arg := astbuild.DeclarationSpecifiersBasic(Program, valuetypes.Code($1))			 
-			// OBJMODEL: state.CXArgumentMng (manager storage) or []CXArgumentGid, phase 4 #326.
-			// Now a slice of objects, site S1406.
-			$$ = []*ast.CXArgument{arg}
-		}
-	|	id_list COMMA IDENTIFIER
-		{
-			arg := astbuild.DeclarationSpecifiersStruct(Program,$3, "", false, CurrentFile, $<line>3, $<column>3)
-			$$ = append($1, arg)
-		}
-	|	id_list COMMA type_specifier
-		{
-			arg := astbuild.DeclarationSpecifiersBasic(Program, valuetypes.Code($3))
-			$$ = append($1, arg)
+			$$ = append($1, $3)
 		}
 	;
 
@@ -522,7 +548,7 @@ element_specifiers:
                 }
 	|       type_specifier PERIOD IDENTIFIER
 		{
-			$$ = astbuild.DeclarationSpecifiersStruct(Program,$3, valuetypes.Code($1).Name(), true, CurrentFile, $<line>1, $<column>1)
+			$$ = astbuild.DeclarationSpecifiersStruct(Program,$3, ast.CXNameText(valuetypes.Code($1).TypeName()), true, CurrentFile, $<line>1, $<column>1)
 		}
                 ;
 
@@ -543,7 +569,7 @@ array_element:
                 }
         |       type_specifier PERIOD IDENTIFIER
                 {
-			$$ = astbuild.DeclarationSpecifiersStruct(Program,$3, valuetypes.Code($1).Name(), true, CurrentFile, $<line>1, $<column>1)
+			$$ = astbuild.DeclarationSpecifiersStruct(Program,$3, ast.CXNameText(valuetypes.Code($1).TypeName()), true, CurrentFile, $<line>1, $<column>1)
                 }
         |       MUL_OP declaration_specifiers
                 {
@@ -553,6 +579,18 @@ array_element:
                 {
 			$$ = astbuild.DeclarationSpecifiers($3, []valuetypes.Pointer{0}, opcodetable.DeclarationSlice)
                 }
+        |       FUNC types_list types_list
+		{
+			_, arg := ast.ArgumentMake(Program, stringpool.StringGidNil, astbuild.CurrentFile, astbuild.LineNo)
+			arg.TypeSet(valuetypes.FUNC)
+			// OBJMODEL: state.CXArgumentMng.CXArgumentAlloc(), phase 4 #326.
+			// Now an arena insert, site S1408.
+			arg.Inputs = Program.PointerArgsToCXArgsArrayAdd($2)
+			// OBJMODEL: state.CXArgumentMng.CXArgumentAlloc(), phase 4 #326.
+			// Now an arena insert, site S1409.
+			arg.Outputs = Program.PointerArgsToCXArgsArrayAdd($3)
+			$$ = astbuild.DeclarationSpecifiers(arg, []valuetypes.Pointer{0}, opcodetable.DeclarationFunc)
+		}
                 ;
 
 type_specifier:
@@ -653,6 +691,8 @@ array_literal_expression:
 slice_literal_expression:
                 indexing_slice_literal IDENTIFIER LBRACE literal_element_list list_end
         |       indexing_slice_literal IDENTIFIER LBRACE RBRACE
+        |       indexing_slice_literal IDENTIFIER PERIOD IDENTIFIER LBRACE literal_element_list list_end
+        |       indexing_slice_literal IDENTIFIER PERIOD IDENTIFIER LBRACE RBRACE
         |       indexing_slice_literal type_specifier LBRACE literal_element_list list_end
         |       indexing_slice_literal type_specifier LBRACE RBRACE
                 ;
@@ -747,6 +787,7 @@ unary_operator:
 	|       ADD_OP
 	|       SUB_OP
 	|       NEG_OP
+	|       BITXOR_OP
                 ;
 
 // Binary operator precedence follows https://go.dev/ref/spec#Operator_precedence
@@ -876,6 +917,7 @@ assignment_operator:
 	|       RIGHT_ASSIGN
 	|       AND_ASSIGN
 	|       XOR_ASSIGN
+	|       ANDNOT_ASSIGN
 	|       OR_ASSIGN
                 ;
 expression:     assignment_expression
