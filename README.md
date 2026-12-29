@@ -239,9 +239,9 @@ are compile and runtime errors.
 
 ## Emulator test rig
 
-`docker/emulator` is a headless Android emulator image (x86_64, no Google
-Play, KVM). `cmd/emulator-driver` drives the app through adb, so it also
-works against a phone with `-serial`.
+`docker/android-emulator.dockerfile` makes the image of a headless Android
+emulator (x86_64, no Google Play, KVM). `cmd/emulator-driver` drives the app
+through adb, so it also works against a phone with `-serial`.
 
 ```
 make emulator-image   # build the image
