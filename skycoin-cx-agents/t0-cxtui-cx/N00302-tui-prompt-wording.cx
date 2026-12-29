@@ -1,0 +1,6 @@
+package main
+
+// The prompt before a request or a command, and the prompt before each
+// line of a typed program.
+var TuiPromptUserRequest TuiPromptText = TuiPromptText{TuiPromptTextStr: "you>"}
+var TuiPromptProgramSourceLine TuiPromptText = TuiPromptText{TuiPromptTextStr: "cx|"}

@@ -1,0 +1,7 @@
+package main
+
+// AgentBuiltinToolIdentifierName is the name of a tool on the wire, such as
+// read_file, as the model sees it and calls it.
+type AgentBuiltinToolIdentifierName struct {
+	AgentBuiltinToolIdentifierNameStr str
+}

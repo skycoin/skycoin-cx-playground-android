@@ -1,0 +1,20 @@
+package main
+
+import "sys/string"
+
+// agentModelBackendEndpointUrlBuild returns the URL a live request is posted
+// to: the ++model-backend-url server with the path of ZclawModelEndpointUrl,
+// the path from the first slash after the host. It runs once at start.
+func agentModelBackendEndpointUrlBuild(backendUrl str) (url AgentModelEndpointUrl) { global ZclawModelEndpointUrl
+	var rest str = ZclawModelEndpointUrl.AgentModelEndpointUrlStr
+	var scheme i32 = string.ByteIndexOfFirstSubstring(rest, "://")
+	if scheme >= 0 {
+		rest = string.SubstringByByteRange(rest, scheme + 3, string.ByteLength(rest))
+	}
+	var slash i32 = string.ByteIndexOfFirstSubstring(rest, "/")
+	var pathText str = "/"
+	if slash >= 0 {
+		pathText = string.SubstringByByteRange(rest, slash, string.ByteLength(rest))
+	}
+	url.AgentModelEndpointUrlStr = string.Concatenation(backendUrl, pathText)
+}

@@ -1,0 +1,10 @@
+package main
+
+// The paths of femto_config.h for the build the host harness models, and
+// mem_buf of context_builder.c, the buffer the long-term memory is read into.
+var FemtoMemoryDirectoryPath AgentFileSystemPathSandboxText = AgentFileSystemPathSandboxText{AgentFileSystemPathSandboxTextStr: "/spiffs/memory"}
+var FemtoSessionDirectoryPath AgentFileSystemPathSandboxText = AgentFileSystemPathSandboxText{AgentFileSystemPathSandboxTextStr: "/spiffs/sessions"}
+var FemtoMemoryLongTermFilePath AgentFileSystemPathSandboxText = AgentFileSystemPathSandboxText{AgentFileSystemPathSandboxTextStr: "/spiffs/memory/MEMORY.md"}
+var FemtoSoulFilePath AgentFileSystemPathSandboxText = AgentFileSystemPathSandboxText{AgentFileSystemPathSandboxTextStr: "/spiffs/config/SOUL.md"}
+var FemtoUserFilePath AgentFileSystemPathSandboxText = AgentFileSystemPathSandboxText{AgentFileSystemPathSandboxTextStr: "/spiffs/config/USER.md"}
+var FemtoMemoryBufferBytes i32 = 4096

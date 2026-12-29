@@ -1,0 +1,25 @@
+package main
+
+import "sys/string"
+
+// tuiCommandResolve gives the TuiCommandCode of a typed line. /run takes the
+// rest of the line as its file, the other commands are the whole line.
+func tuiCommandResolve(line TuiTerminalInputLineText) (command i32) { global TuiCommandQuit, TuiCommandHelp, TuiCommandScreenClear, TuiCommandProgramExamplesList, TuiCommandProgramTypedRun, TuiCommandProgramFileRun, TuiCommandBlank, TuiCommandAgentTurnRun
+	var text str = line.TuiTerminalInputLineTextStr
+	command = TuiCommandAgentTurnRun
+	if string.EqualityByByteValue(text, "/quit") {
+		command = TuiCommandQuit
+	} else if string.EqualityByByteValue(text, "/help") {
+		command = TuiCommandHelp
+	} else if string.EqualityByByteValue(text, "/clear") {
+		command = TuiCommandScreenClear
+	} else if string.EqualityByByteValue(text, "/programs") {
+		command = TuiCommandProgramExamplesList
+	} else if string.EqualityByByteValue(text, "/cx") {
+		command = TuiCommandProgramTypedRun
+	} else if string.ByteIndexOfFirstSubstring(text, "/run ") == 0 {
+		command = TuiCommandProgramFileRun
+	} else if string.ByteLength(string.TrimSurroundingWhitespace(text)) == 0 {
+		command = TuiCommandBlank
+	}
+}

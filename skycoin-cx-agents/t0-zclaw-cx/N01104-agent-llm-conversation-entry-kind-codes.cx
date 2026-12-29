@@ -1,0 +1,12 @@
+package main
+
+// AgentLlmConversationEntryKind is what a history entry holds: the user
+// request of a turn, an answer of the assistant, a tool_use the assistant
+// sent, or the tool_result of that call. The kind gives the role the
+// request names, user or assistant.
+const (
+	AgentLlmConversationEntryKindUserRequest = iota
+	AgentLlmConversationEntryKindAssistantText
+	AgentLlmConversationEntryKindBuiltinToolCall
+	AgentLlmConversationEntryKindBuiltinToolCallOutput
+)

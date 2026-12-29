@@ -1,0 +1,35 @@
+package main
+
+import "sys/string"
+
+// agentBuiltinToolKindResolve returns the kind of the tool identifierName
+// names, or AgentBuiltinToolKindUnavailable for a tool the port does not run.
+func agentBuiltinToolKindResolve(identifierName AgentBuiltinToolIdentifierName) (kind i32) {
+	var word str = identifierName.AgentBuiltinToolIdentifierNameStr
+	kind = AgentBuiltinToolKindUnavailable
+	if string.EqualityByByteValue(word, "memory_set") {
+		kind = AgentBuiltinToolKindMemorySet
+	} else if string.EqualityByByteValue(word, "memory_get") {
+		kind = AgentBuiltinToolKindMemoryGet
+	} else if string.EqualityByByteValue(word, "memory_delete") {
+		kind = AgentBuiltinToolKindMemoryDelete
+	} else if string.EqualityByByteValue(word, "set_persona") {
+		kind = AgentBuiltinToolKindSetPersona
+	} else if string.EqualityByByteValue(word, "get_persona") {
+		kind = AgentBuiltinToolKindGetPersona
+	} else if string.EqualityByByteValue(word, "reset_persona") {
+		kind = AgentBuiltinToolKindResetPersona
+	} else if string.EqualityByByteValue(word, "delay") {
+		kind = AgentBuiltinToolKindDelay
+	} else if string.EqualityByByteValue(word, "get_version") {
+		kind = AgentBuiltinToolKindGetVersion
+	} else if string.EqualityByByteValue(word, "get_health") {
+		kind = AgentBuiltinToolKindGetHealth
+	} else if string.EqualityByByteValue(word, "create_tool") {
+		kind = AgentBuiltinToolKindCreateTool
+	} else if string.EqualityByByteValue(word, "list_user_tools") {
+		kind = AgentBuiltinToolKindListUserTools
+	} else if string.EqualityByByteValue(word, "delete_user_tool") {
+		kind = AgentBuiltinToolKindDeleteUserTool
+	}
+}

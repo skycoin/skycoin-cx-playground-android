@@ -1,0 +1,101 @@
+package main
+
+import "texts"
+import "sys/string"
+import "sys/os"
+
+// agentRunStageLoad is the load stage main calls after the setup: it reads
+// what a run starts from. Resume and replay read the host call log into
+// lines, and record mode with ++recording-stream=1 opens the host call log
+// and writes what a resume read. Live and record mode read the
+// ++clock-override-file values and the user requests: ++task as one, else the
+// lines of the ++inbound-file file. The mode the setup chose becomes the mode
+// of the run here, a resume becoming record, and an unknown mode stops the
+// run.
+func agentRunStageLoad(state *AgentState) { global AgentHostCallModeReplay, AgentHostCallModeRecord, AgentHostCallModeLive, FemtoChatChannelTelegram
+	var hostCallLog *AgentHostCallLog = &state.hostCallLog
+	var mode i32 = hostCallLog.mode
+	var logText str = ""
+	var logLoaded bool = false
+	if hostCallLog.resuming {
+		resumeText, resumeFound := os.ReadAllText(hostCallLog.filePath.AgentFileSystemPathHostTextStr)
+		logText = ""
+		if resumeFound {
+			logText = resumeText
+		}
+		logLoaded = true
+		hostCallLog.logText.AgentHostCallLogEscapedTextStr = logText
+		hostCallLog.replayFileWrites = true
+		mode = AgentHostCallModeRecord
+	}
+	if hostCallLog.streamed && mode == AgentHostCallModeRecord {
+		hostCallLog.fileHandle = os.Create(hostCallLog.filePath.AgentFileSystemPathHostTextStr)
+		if hostCallLog.fileHandle < 0 {
+			agentExecutionFatalStop(AgentExecutionFatalReasonText{AgentExecutionFatalReasonTextStr: string.Concatenation("cannot write host call log ", hostCallLog.filePath.AgentFileSystemPathHostTextStr)})
+		}
+		if string.ByteLength(hostCallLog.logText.AgentHostCallLogEscapedTextStr) > 0 && !os.WriteUI8Slice(hostCallLog.fileHandle, texts.BytesConvert(&state.textState, hostCallLog.logText.AgentHostCallLogEscapedTextStr)) {
+			agentExecutionFatalStop(AgentExecutionFatalReasonText{AgentExecutionFatalReasonTextStr: string.Concatenation("cannot write host call log ", hostCallLog.filePath.AgentFileSystemPathHostTextStr)})
+		}
+	}
+	if mode == AgentHostCallModeReplay {
+		replayText, replayFound := os.ReadAllText(hostCallLog.filePath.AgentFileSystemPathHostTextStr)
+		if !replayFound {
+			agentExecutionFatalStop(AgentExecutionFatalReasonText{AgentExecutionFatalReasonTextStr: string.Concatenation("cannot read host call log ", hostCallLog.filePath.AgentFileSystemPathHostTextStr)})
+		}
+		logText = replayText
+		logLoaded = true
+	}
+	if logLoaded {
+		var logLines []str = texts.LinesSplit(logText)
+		for lineIndex := 0; lineIndex < len(logLines); lineIndex++ {
+			if state.hostCallLogLineMgn.Full() {
+				agentExecutionFatalStop(AgentExecutionFatalReasonText{AgentExecutionFatalReasonTextStr: texts.Join([]str{"the host call log holds more than ", i32.str(state.hostCallLogLineMgn.Cap()), " lines"})})
+			}
+			var lineGid AgentHostCallLogLineGid = state.hostCallLogLineMgn.Alloc()
+			var logLine *AgentHostCallLogLineDef = state.hostCallLogLineMgn.Get(lineGid)
+			logLine.lineEscapedText.AgentHostCallLogEscapedTextStr = logLines[lineIndex]
+		}
+	}
+	if mode == AgentHostCallModeReplay {
+		hostCallLog.mode = AgentHostCallModeReplay
+		return
+	}
+	if mode == AgentHostCallModeRecord {
+		hostCallLog.mode = AgentHostCallModeRecord
+	} else if mode == AgentHostCallModeLive {
+		hostCallLog.mode = AgentHostCallModeLive
+	} else {
+		agentExecutionFatalStop(AgentExecutionFatalReasonText{AgentExecutionFatalReasonTextStr: string.Concatenation("unknown mode ", hostCallLog.modeWord)})
+	}
+	var clockPath str = state.clockOverrideFilePath.AgentFileSystemPathHostTextStr
+	if string.ByteLength(clockPath) > 0 {
+		clockText, clockFound := os.ReadAllText(clockPath)
+		if !clockFound {
+			agentExecutionFatalStop(AgentExecutionFatalReasonText{AgentExecutionFatalReasonTextStr: string.Concatenation("cannot read clock values ", clockPath)})
+		}
+		var clockLines []str = texts.LinesSplit(clockText)
+		for clockIndex := 0; clockIndex < len(clockLines); clockIndex++ {
+			if state.clockOverrideMgn.Full() {
+				agentExecutionFatalStop(AgentExecutionFatalReasonText{AgentExecutionFatalReasonTextStr: texts.Join([]str{"clock values ", clockPath, " hold more than ", i32.str(state.clockOverrideMgn.Cap()), " values"})})
+			}
+			var clockOverrideGid AgentClockOverrideGid = state.clockOverrideMgn.Alloc()
+			var clockOverride *AgentClockOverrideDef = state.clockOverrideMgn.Get(clockOverrideGid)
+			clockOverride.unixSeconds = string.ParseDecimalI64(clockLines[clockIndex])
+		}
+	}
+	if state.oneShot {
+		var oneShotLines []AgentHostCallLogEscapedText
+		oneShotLines = append(oneShotLines, AgentHostCallLogEscapedText{AgentHostCallLogEscapedTextStr: texts.Join([]str{FemtoChatChannelTelegram.AgentChatChannelNameStr, "\t1\t", hostCallLog.FieldEscape(state.oneShotUserRequest.AgentChatUserRequestTextStr)})})
+		hostCallLog.userRequestLines = oneShotLines
+		return
+	}
+	var inboundPath str = state.inboundFilePath.AgentFileSystemPathHostTextStr
+	inboundText, inboundFound := os.ReadAllText(inboundPath)
+	if !inboundFound {
+		agentExecutionFatalStop(AgentExecutionFatalReasonText{AgentExecutionFatalReasonTextStr: string.Concatenation("cannot read inbound messages ", inboundPath)})
+	}
+	var inboundLines []str = texts.LinesSplit(inboundText)
+	for inboundIndex := 0; inboundIndex < len(inboundLines); inboundIndex++ {
+		hostCallLog.userRequestLines = append(hostCallLog.userRequestLines, AgentHostCallLogEscapedText{AgentHostCallLogEscapedTextStr: inboundLines[inboundIndex]})
+	}
+}

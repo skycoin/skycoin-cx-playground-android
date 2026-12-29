@@ -1,0 +1,6 @@
+package main
+
+// AgentMemoryStoreValueText is the value the store of memory.c keeps under a key.
+type AgentMemoryStoreValueText struct {
+	AgentMemoryStoreValueTextStr str
+}

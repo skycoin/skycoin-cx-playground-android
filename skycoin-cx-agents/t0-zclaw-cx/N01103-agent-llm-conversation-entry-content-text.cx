@@ -1,0 +1,8 @@
+package main
+
+// AgentLlmConversationEntryContentText is the content of one history
+// entry as conversation_msg_t holds it, cut to its buffer: a request, a
+// reply, the input echo of a tool call or a tool output.
+type AgentLlmConversationEntryContentText struct {
+	AgentLlmConversationEntryContentTextStr str
+}

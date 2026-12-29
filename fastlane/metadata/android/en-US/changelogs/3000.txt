@@ -5,3 +5,4 @@ First release prepared for F-Droid.
 * Programs from the network are off until you turn them on
 * The app asks before it uploads benchmark results
 * The agents come first in the list
+* The app is now under the AGPL-3.0, settings shows the licence

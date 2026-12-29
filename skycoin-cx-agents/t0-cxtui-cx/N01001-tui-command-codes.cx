@@ -1,0 +1,15 @@
+package main
+
+// TuiCommandCode is what a typed line asks the TUI for: one of its slash
+// commands, nothing for a blank line, or a turn of the agent for any other
+// line. tuiCommandResolve gives the code of a line.
+const (
+	TuiCommandQuit = iota
+	TuiCommandHelp
+	TuiCommandScreenClear
+	TuiCommandProgramExamplesList
+	TuiCommandProgramTypedRun
+	TuiCommandProgramFileRun
+	TuiCommandBlank
+	TuiCommandAgentTurnRun
+)

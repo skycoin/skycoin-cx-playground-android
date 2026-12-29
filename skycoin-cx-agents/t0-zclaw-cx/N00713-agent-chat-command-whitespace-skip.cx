@@ -1,0 +1,21 @@
+package main
+
+import "sys/string"
+
+// agentChatCommandWhitespaceSkip returns userRequest without its leading
+// white space, the while loop over is_whitespace_char that starts each
+// function of agent_commands.c.
+func agentChatCommandWhitespaceSkip(userRequest AgentChatUserRequestText) (rest AgentChatUserRequestText) {
+	var text str = userRequest.AgentChatUserRequestTextStr
+	var count i32 = string.ByteLength(text)
+	var i i32 = 0
+	var skipping bool = true
+	for skipping && i < count {
+		var c str = string.SubstringByByteRange(text, i, i + 1)
+		skipping = string.EqualityByByteValue(c, " ") || string.EqualityByByteValue(c, "\t") || string.EqualityByByteValue(c, "\r") || string.EqualityByByteValue(c, "\n")
+		if skipping {
+			i++
+		}
+	}
+	rest.AgentChatUserRequestTextStr = string.SubstringByByteRange(text, i, count)
+}

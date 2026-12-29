@@ -1,0 +1,7 @@
+package main
+
+// AgentDeviceFirmwareVersionText is the firmware version get_version and
+// get_health report.
+type AgentDeviceFirmwareVersionText struct {
+	AgentDeviceFirmwareVersionTextStr str
+}

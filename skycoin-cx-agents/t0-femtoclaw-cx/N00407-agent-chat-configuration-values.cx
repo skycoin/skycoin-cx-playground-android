@@ -1,0 +1,8 @@
+package main
+
+// The channel names of bus/message_bus.h, and the sizes of the channel and
+// chat_id arrays of femto_msg_t.
+var FemtoChatChannelTelegram AgentChatChannelName = AgentChatChannelName{AgentChatChannelNameStr: "telegram"}
+var FemtoChatChannelSystem AgentChatChannelName = AgentChatChannelName{AgentChatChannelNameStr: "system"}
+var FemtoChatChannelCapacityBytes i32 = 16
+var FemtoChatConversationIdentifierCapacityBytes i32 = 32

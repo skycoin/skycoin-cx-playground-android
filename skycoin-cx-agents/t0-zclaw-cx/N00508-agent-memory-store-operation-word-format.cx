@@ -1,0 +1,13 @@
+package main
+
+// agentMemoryStoreOperationWordFormat returns the verb tools_memory.c
+// writes into its refusal of a system key for an
+// AgentMemoryStoreOperationCode: modify, access or delete.
+func agentMemoryStoreOperationWordFormat(operation i32) (operationWord str) {
+	operationWord = "delete"
+	if operation == AgentMemoryStoreOperationWrite {
+		operationWord = "modify"
+	} else if operation == AgentMemoryStoreOperationRead {
+		operationWord = "access"
+	}
+}

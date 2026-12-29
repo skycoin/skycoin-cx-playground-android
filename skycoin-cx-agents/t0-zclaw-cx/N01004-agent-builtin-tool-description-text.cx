@@ -1,0 +1,6 @@
+package main
+
+// AgentBuiltinToolDescriptionText is the description of a tool as the model sees it.
+type AgentBuiltinToolDescriptionText struct {
+	AgentBuiltinToolDescriptionTextStr str
+}

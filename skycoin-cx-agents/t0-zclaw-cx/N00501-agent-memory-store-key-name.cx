@@ -1,0 +1,7 @@
+package main
+
+// AgentMemoryStoreKeyName is a key of the key value store of memory.c, a
+// user key such as u_color or a system key such as persona or rl_daily.
+type AgentMemoryStoreKeyName struct {
+	AgentMemoryStoreKeyNameStr str
+}

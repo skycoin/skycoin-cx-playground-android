@@ -1,0 +1,7 @@
+package main
+
+// AgentBuiltinToolCallOutputText is what one tool call returns, sent back
+// as the content of a tool_result block, or the error a check of its input gives.
+type AgentBuiltinToolCallOutputText struct {
+	AgentBuiltinToolCallOutputTextStr str
+}

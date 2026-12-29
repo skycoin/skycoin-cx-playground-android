@@ -1,0 +1,38 @@
+package main
+
+import "sys/string"
+import "sys/time"
+
+// tuiSessionRun is the TUI: it shows the conversation, reads each typed
+// line and hands it to the agent or runs the command it names, until /quit
+// or the end of the input.
+func tuiSessionRun(agentName TuiAgentName) { global gTuiState, TuiTerminalEscapeBold, TuiTerminalEscapeDim, TuiTerminalEscapeScreenClear, TuiPromptUserRequest, TuiCommandQuit, TuiCommandHelp, TuiCommandScreenClear, TuiCommandProgramExamplesList, TuiCommandProgramTypedRun, TuiCommandProgramFileRun, TuiCommandAgentTurnRun
+	gTuiState.agentName = agentName
+	gTuiState.startNanoseconds = time.UnixNano()
+	tuiLinePrint(TuiTerminalEscapeBold, textJoin([]str{"cx-tui, chatting with ", agentName.TuiAgentNameStr}))
+	tuiLinePrint(TuiTerminalEscapeDim, "enter a message, or /help")
+	tuiPromptPrint(TuiPromptUserRequest)
+	line, found := tuiTerminalInputLineRead()
+	var command i32 = tuiCommandResolve(line)
+	for found && command != TuiCommandQuit {
+		var text str = line.TuiTerminalInputLineTextStr
+		if command == TuiCommandHelp {
+			tuiHelpPrint()
+		} else if command == TuiCommandScreenClear {
+			printf("%s", TuiTerminalEscapeScreenClear.TuiTerminalEscapeTextStr)
+		} else if command == TuiCommandProgramExamplesList {
+			tuiProgramExamplesList()
+		} else if command == TuiCommandProgramTypedRun {
+			tuiProgramTypedRun()
+		} else if command == TuiCommandProgramFileRun {
+			tuiProgramFileRun(TuiProgramPathText{TuiProgramPathTextStr: string.TrimSurroundingWhitespace(string.SubstringByByteRange(text, 5, string.ByteLength(text)))})
+		} else if command == TuiCommandAgentTurnRun {
+			tuiAgentTurnRun(AgentChatUserRequestText{AgentChatUserRequestTextStr: text})
+		}
+		tuiPromptPrint(TuiPromptUserRequest)
+		line, found = tuiTerminalInputLineRead()
+		command = tuiCommandResolve(line)
+	}
+	tuiAgentUserRequestQueueEnd()
+	tuiLinePrint(TuiTerminalEscapeDim, textJoin([]str{"\nsession ended after ", i32.str(gTuiState.turnCount), " turns and ", i32.str(gTuiState.modelRoundCount), " model rounds"}))
+}

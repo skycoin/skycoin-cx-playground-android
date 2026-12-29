@@ -1,0 +1,12 @@
+package main
+
+// The channels of messages.h and the buffers and cooldowns of config.h and
+// agent.c: the receive and send buffers of the channel queue, the Telegram
+// reply buffer, the cooldown of /start and that of a repeated message.
+var ZclawChatChannelSerialConsole AgentChatChannelName = AgentChatChannelName{AgentChatChannelNameStr: "channel"}
+var ZclawChatChannelTelegram AgentChatChannelName = AgentChatChannelName{AgentChatChannelNameStr: "telegram"}
+var ZclawChatChannelReceiveBufferBytes i32 = 512
+var ZclawChatChannelSendBufferBytes i32 = 1024
+var ZclawChatTelegramReplyCapacityBytes i32 = 4096
+var ZclawChatStartCommandCooldownMilliseconds i64 = 30000L
+var ZclawChatUserRequestRepeatCooldownMilliseconds i64 = 20000L

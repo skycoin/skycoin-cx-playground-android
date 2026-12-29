@@ -461,7 +461,14 @@ app bundles it as the apps `Femtoclaw TUI`, `Mimiclaw TUI` and `Zclaw TUI`
 of kind `terminal`, with the `[override]` section of `cxapp.txt`, which
 replaces included files of the same name and fails when one replaces
 nothing. They are CX apps like the others in the list, which the
-in-app interpreter runs, so a new TUI is a new bundle, not new app code. The phone build also takes `AGENT-cx.app/`: the model request goes
+in-app interpreter runs, so a new TUI is a new bundle, not new app code.
+
+Femtoclaw TUI and Zclaw TUI are built from `skycoin-cx-agents/`, a copy of the
+agents of skycoin/skycoin-cx-agents. Mimiclaw is no longer there, so Mimiclaw TUI
+is built from `mimiclaw-cx/`. The older ports in `femtoclaw-cx/` and `zclaw-cx/` stay
+for the PC tests and the benchmark, whose recordings were made with them.
+
+The phone build also takes the `.app` folder of the port: the model request goes
 through `app.ModelRequest`, the directory listing through
 `os.DirectoryList`, and mimiclaw's HTTP HEAD clock answers that it failed,
 since a phone cannot start `backendstore`. On the PC the ports are
@@ -652,7 +659,16 @@ Open Font License 1.1, see `cmd/cxplayground/font/OFL.txt`.
 
 ## Licence
 
-BSD-1-Clause, see [LICENSE](LICENSE). The C sources of the agents that were
-ported to CX are under the MIT licence, see the `LICENSE` file in
-`femtoclaw-c/`, `mimiclaw-c/` and `zclaw-c/`. The font is under the SIL Open
-Font License 1.1, see `cmd/cxplayground/font/OFL.txt`.
+The app is distributed under the GNU Affero General Public License, version 3
+only (AGPL-3.0-only), because it contains the agent code of
+[skycoin-cx-agents](https://github.com/skycoin/skycoin-cx-agents). That code is
+in `skycoin-cx-agents/`, with the [licence text](skycoin-cx-agents/LICENSE), the
+[notices of femtoclaw, mimiclaw and zclaw](skycoin-cx-agents/THIRD-PARTY-LICENSES.md)
+and a [README](skycoin-cx-agents/README.md) that names the commit and the changes.
+`settings` in the app shows the licence and the address of the source.
+
+The other code of this repository is under BSD-1-Clause, see [LICENSE](LICENSE).
+The C sources of the agents that were ported to CX are under the MIT licence,
+see the `LICENSE` file in `femtoclaw-c/`, `mimiclaw-c/` and `zclaw-c/`. The font
+is under the SIL Open Font License 1.1, see `cmd/cxplayground/font/OFL.txt`.
+Each folder in `vendor/` has its own licence file.

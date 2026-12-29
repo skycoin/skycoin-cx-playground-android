@@ -1,0 +1,11 @@
+package main
+
+// Port of channel_msg_t of messages.h: one request a person sent, its
+// channel, chat id and text, with the uptime at which it arrived, which
+// esp_timer_get_time returns while it is processed.
+type AgentChatUserRequestDef struct {
+	channel AgentChatChannelName
+	conversationIdentifier i64
+	arrivalUptimeMicroseconds i64
+	content AgentChatUserRequestText
+}

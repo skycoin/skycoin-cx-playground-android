@@ -1,0 +1,6 @@
+package main
+
+// TuiPromptText is the prompt the TUI writes before a line is typed.
+type TuiPromptText struct {
+	TuiPromptTextStr str
+}

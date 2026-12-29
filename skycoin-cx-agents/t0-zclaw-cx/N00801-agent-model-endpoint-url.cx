@@ -1,0 +1,7 @@
+package main
+
+// AgentModelEndpointUrl is a URL model requests are posted to: the one the
+// host call log lines, or the ++model-backend-url one a live request goes to.
+type AgentModelEndpointUrl struct {
+	AgentModelEndpointUrlStr str
+}

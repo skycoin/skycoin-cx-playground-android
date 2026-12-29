@@ -1,0 +1,36 @@
+package main
+
+import "sys/string"
+
+// agentChatTurnEndSystemUpdate ends a turn in phase TurnEnd, the end of
+// process_message of agent.c. A message that is no command and got the
+// model's final answer is kept with its arrival, for the repeat cooldown
+// of the next one. The reply of the last attempt of a failed call is
+// released here, after the cx-tui build showed it.
+func agentChatTurnEndSystemUpdate(state *AgentState) { global ZclawChatChannelReceiveBufferBytes
+	if state.chatTurnGid.AgentChatTurnGidI64 == 0L {
+		return
+	}
+	var turn *AgentChatTurnDef = state.chatTurnMgn.AgentChatTurnGet(state.chatTurnGid)
+	if turn.phaseCode != AgentChatTurnPhaseTurnEnd {
+		return
+	}
+	if turn.llmReplyGid.AgentLlmReplyGidI64 != 0L {
+		state.llmReplyMgn.AgentLlmReplyRelease(turn.llmReplyGid)
+		turn.llmReplyGid.AgentLlmReplyGidI64 = 0L
+	}
+	var userRequest *AgentChatUserRequestDef = state.chatUserRequestMgn.AgentChatUserRequestGet(turn.userRequestGid)
+	var completed bool = turn.completed
+	var nonCommand bool = turn.nonCommand
+	if completed && nonCommand {
+		var content str = userRequest.content.AgentChatUserRequestTextStr
+		if string.ByteLength(content) > ZclawChatChannelReceiveBufferBytes - 1 {
+			content = string.SubstringByByteRange(content, 0, ZclawChatChannelReceiveBufferBytes - 1)
+		}
+		state.nonCommandUserRequest.AgentChatUserRequestTextStr = content
+		state.nonCommandReplyUptimeMicroseconds = userRequest.arrivalUptimeMicroseconds
+	}
+	state.chatUserRequestMgn.AgentChatUserRequestRelease(turn.userRequestGid)
+	state.chatTurnMgn.AgentChatTurnRelease(state.chatTurnGid)
+	state.chatTurnGid.AgentChatTurnGidI64 = 0L
+}

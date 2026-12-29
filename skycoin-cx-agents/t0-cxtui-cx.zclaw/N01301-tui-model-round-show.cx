@@ -1,0 +1,56 @@
+package main
+
+import "texts"
+import "sys/string"
+
+// tuiModelRoundShow writes one line about a model attempt: its status, the
+// reason the model stopped and each tool it asked for, from the body of the
+// reply before the reply parse decodes it. zclaw keeps only the last tool
+// call of a reply, so the line reads the body itself. tuiAgentTurnRun calls
+// it after every attempt of the HTTP call system, live or replayed.
+func tuiModelRoundShow(textState *texts.State, reply *AgentLlmReplyDef) { global gTuiState, TuiTerminalEscapeColorCyan
+	gTuiState.modelRoundCount = gTuiState.modelRoundCount + 1
+	gTuiState.turnModelRoundCount = gTuiState.turnModelRoundCount + 1
+	var roundLine str = texts.Join([]str{"  . model round ", i32.str(gTuiState.turnModelRoundCount), ": status ", i32.str(reply.httpStatusCode)})
+	if reply.httpStatusCode != 200 {
+		tuiLinePrint(TuiTerminalEscapeColorCyan, roundLine)
+		return
+	}
+	var tree texts.JsonTree = texts.JsonParse(textState, reply.responseBodyJsonText.AgentLlmHttpResponseBodyJsonTextStr, "tui activity")
+	if !tree.parsed {
+		tuiLinePrint(TuiTerminalEscapeColorCyan, string.Concatenation(roundLine, ", a reply that is not JSON"))
+		return
+	}
+	var stopReason str
+	var stopFound bool
+	stopReason, stopFound = texts.JsonMemberStringFind(textState, tree, tree.root, "stop_reason", false)
+	if stopFound {
+		roundLine = string.Concatenation(string.Concatenation(roundLine, ", "), stopReason)
+	}
+	tuiLinePrint(TuiTerminalEscapeColorCyan, roundLine)
+	var contentNode i32 = texts.JsonMemberFind(tree, tree.root, "content")
+	if contentNode < 0 || tree.nodes[contentNode].kind != texts.JsonKindArray {
+		return
+	}
+	var blockNode i32 = tree.nodes[contentNode].child
+	for blockNode >= 0 {
+		var blockType str
+		var typeFound bool
+		blockType, typeFound = texts.JsonMemberStringFind(textState, tree, blockNode, "type", false)
+		if typeFound && string.EqualityByByteValue(blockType, "tool_use") {
+			var identifierName str
+			var identifierNameFound bool
+			identifierName, identifierNameFound = texts.JsonMemberStringFind(textState, tree, blockNode, "name", false)
+			var inputJsonText str = ""
+			var inputNode i32 = texts.JsonMemberFind(tree, blockNode, "input")
+			if inputNode >= 0 {
+				inputJsonText = texts.JsonPrint(textState, tree, inputNode, false)
+			}
+			if string.ByteLength(inputJsonText) > 120 {
+				inputJsonText = string.Concatenation(string.SubstringByByteRange(inputJsonText, 0, 117), "...")
+			}
+			tuiLinePrint(TuiTerminalEscapeColorCyan, texts.Join([]str{"    tool ", identifierName, " ", inputJsonText}))
+		}
+		blockNode = tree.nodes[blockNode].next
+	}
+}

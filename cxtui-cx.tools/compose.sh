@@ -3,7 +3,8 @@
 # the agent's port, the TUI files, the TUI overrides of cxtui-cx.AGENT over
 # the port's files of the same name, the empty inbound file and the example
 # programs. The app bundle builds the same file set with [include] and
-# [override], plus the phone overrides of AGENT-cx.app.
+# [override], plus the phone overrides of mimiclaw-cx.app. Its Femtoclaw and
+# Zclaw apps come from skycoin-cx-agents/ instead.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 agent=${1:?usage: compose.sh femtoclaw|mimiclaw|zclaw DIR}

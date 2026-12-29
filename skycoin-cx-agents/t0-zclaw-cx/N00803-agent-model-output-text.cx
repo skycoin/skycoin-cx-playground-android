@@ -1,0 +1,7 @@
+package main
+
+// AgentModelOutputText is the text of a model reply, its last text block or
+// the API error it reports.
+type AgentModelOutputText struct {
+	AgentModelOutputTextStr str
+}

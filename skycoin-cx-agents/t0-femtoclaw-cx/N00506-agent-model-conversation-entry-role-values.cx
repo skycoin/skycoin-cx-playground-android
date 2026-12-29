@@ -1,0 +1,8 @@
+package main
+
+// AgentModelConversationEntryRole is the role of a conversation entry, which
+// a session line holds as the word agentModelConversationEntryRoleWordFormat gives.
+const (
+	AgentModelConversationEntryRoleUser = iota
+	AgentModelConversationEntryRoleAssistant
+)

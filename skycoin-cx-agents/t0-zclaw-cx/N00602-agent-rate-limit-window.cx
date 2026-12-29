@@ -1,0 +1,13 @@
+package main
+
+// AgentRateLimitWindow is the static state of ratelimit.c: the requests
+// counted in the current hour and day, and the window they count in, the
+// hour of the day, the day of the year and the year since 1900 of its
+// start, as tm holds them. -1 is a window not started yet.
+type AgentRateLimitWindow struct {
+	hourRequestCount i32
+	dayRequestCount i32
+	windowHourIndex i64
+	windowDayIndex i64
+	windowYearIndex i64
+}

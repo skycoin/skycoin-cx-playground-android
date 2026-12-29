@@ -1,0 +1,10 @@
+package main
+
+// The tool settings of femto_config.h, MAX_FILE_SIZE of tools/tool_files.c,
+// and the id and name buffers of llm_tool_call_t, which the port cuts where
+// C cuts.
+var FemtoAgentBuiltinToolIterationMaximumCount i32 = 10
+var FemtoAgentBuiltinToolCallMaximumCount i32 = 4
+var FemtoBuiltinToolFileSizeMaximumBytes i32 = 32768
+var FemtoBuiltinToolCallIdentifierCapacityBytes i32 = 64
+var FemtoBuiltinToolIdentifierNameCapacityBytes i32 = 32

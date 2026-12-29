@@ -72,7 +72,7 @@ func runApp(t *testing.T, name, input string) string {
 	}
 	var requests int
 	opts := cxrun.Options{
-		Args:      append(append([]string(nil), app.Manifest.Args...), "++backend=http://127.0.0.1:18080"),
+		Args:      append(append([]string(nil), app.Manifest.Args...), "++backend=http://127.0.0.1:18080", "++model-backend-url=http://127.0.0.1:18080"),
 		Dir:       dir,
 		Libraries: cxrun.LibrariesAll(),
 		Stdin:     strings.NewReader(input),

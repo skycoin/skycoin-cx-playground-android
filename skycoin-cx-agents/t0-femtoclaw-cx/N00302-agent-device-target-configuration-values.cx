@@ -1,0 +1,5 @@
+package main
+
+// The chip of femto_config.h for the build the host harness models
+// (CONFIG_SPIRAM set, ESP32-S3 target).
+var FemtoDeviceTargetName AgentDeviceTargetName = AgentDeviceTargetName{AgentDeviceTargetNameStr: "esp32s3"}

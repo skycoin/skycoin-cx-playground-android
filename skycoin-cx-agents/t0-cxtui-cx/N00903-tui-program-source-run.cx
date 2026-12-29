@@ -1,0 +1,41 @@
+package main
+
+import "sys/compiler"
+import "sys/cxir"
+import "sys/string"
+
+// tuiProgramSourceRun compiles source, named path, with the compiler
+// library and runs the image on the vm. Its output goes to the terminal,
+// and it reads the terminal with the terminal library like the TUI does.
+func tuiProgramSourceRun(path TuiProgramPathText, source TuiProgramSourceText) { global TuiTerminalEscapeDim, TuiTerminalEscapeColorRed
+	var sourceBytes []ui8 = string.BytesOfString(source.TuiProgramSourceTextStr)
+	var pathBytes []ui8 = string.BytesOfString(path.TuiProgramPathTextStr)
+	if len(sourceBytes) > 65535 || len(pathBytes) > 255 {
+		tuiLinePrint(TuiTerminalEscapeColorRed, "the program or its name is too long, at most 65535 and 255 bytes")
+		return
+	}
+	var sourceArray [65536]ui8
+	for i := 0; i < len(sourceBytes); i++ {
+		sourceArray[i] = sourceBytes[i]
+	}
+	var pathArray [256]ui8
+	for n := 0; n < len(pathBytes); n++ {
+		pathArray[n] = pathBytes[n]
+	}
+	var sourceFile i32 = compiler.CxCompilerSourceFileAppend(cxir.CxStringPoolTextAppend(pathArray, len(pathBytes)), sourceArray, len(sourceBytes))
+	var image i64 = compiler.CxCompilerProgramCompile()
+	var errorCount i32 = compiler.CxCompilerErrorCountGet()
+	if image <= 0L || errorCount > 0 {
+		tuiLinePrint(TuiTerminalEscapeColorRed, textJoin([]str{path.TuiProgramPathTextStr, " does not compile, ", i32.str(errorCount), " errors"}))
+		var errorBytes [1024]ui8
+		for e := 0; e < errorCount; e++ {
+			var length i32 = compiler.CxCompilerErrorMessageRead(e, errorBytes)
+			tuiLinePrint(TuiTerminalEscapeColorRed, textJoin([]str{"  line ", i32.str(compiler.CxCompilerErrorSourceLineGet(e)), ": ", tuiBufferTextConvert(errorBytes, length)}))
+		}
+		return
+	}
+	tuiLinePrint(TuiTerminalEscapeDim, textJoin([]str{"running ", path.TuiProgramPathTextStr}))
+	var exitCode i32 = cxir.CxProgramImageRun(image)
+	tuiLinePrint(TuiTerminalEscapeDim, textJoin([]str{path.TuiProgramPathTextStr, " ended with code ", i32.str(exitCode)}))
+	var released i32 = cxir.CxProgramImageRelease(image)
+}

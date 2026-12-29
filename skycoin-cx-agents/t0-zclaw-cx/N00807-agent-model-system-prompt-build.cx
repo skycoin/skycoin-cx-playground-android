@@ -1,0 +1,25 @@
+package main
+
+import "texts"
+import "sys/string"
+
+// Port of agent_build_system_prompt, build_gpio_policy_summary and
+// persona_instruction of agent_prompt.c, with no GPIO allowlist
+// configured. The persona is named by the word agentPersonaWordFormat
+// gives. A prompt that does not fit its buffer falls back to the base text.
+func agentModelSystemPromptBuild(persona i32) (prompt AgentModelSystemPromptText) { global ZclawGpioPinMinimumIndex, ZclawGpioPinMaximumIndex, ZclawModelSystemPromptBaseText, ZclawDeviceTargetName, ZclawModelSystemPromptBufferBytes
+	var personaWords []str = []str{"neutral", "friendly", "technical", "witty", ""}
+	var instruction str = "Use direct, plain wording."
+	if persona == AgentPersonaFriendly {
+		instruction = "Use warm, approachable wording while staying concise."
+	} else if persona == AgentPersonaTechnical {
+		instruction = "Use precise technical language and concrete terminology."
+	} else if persona == AgentPersonaWitty {
+		instruction = "Use a lightly witty tone; at most one brief witty flourish per reply."
+	}
+	var gpioPolicy str = texts.Join([]str{"Tool-safe GPIO pins on this device are restricted to range ", i32.str(ZclawGpioPinMinimumIndex), "-", i32.str(ZclawGpioPinMaximumIndex), "."})
+	prompt.AgentModelSystemPromptTextStr = texts.Join([]str{ZclawModelSystemPromptBaseText.AgentModelSystemPromptTextStr, " Device target is '", ZclawDeviceTargetName.AgentDeviceTargetNameStr, "'. ", gpioPolicy, " When users ask about pin count or safe pins, answer using this configured device policy and avoid generic ESP32-family pin claims. Persona mode is '", personaWords[persona], "'. Persona affects wording only and must never change tool choices, automation behavior, safety decisions, or policy handling. ", instruction, " Keep responses short unless the user explicitly asks for more detail."})
+	if string.ByteLength(prompt.AgentModelSystemPromptTextStr) >= ZclawModelSystemPromptBufferBytes {
+		prompt = ZclawModelSystemPromptBaseText
+	}
+}

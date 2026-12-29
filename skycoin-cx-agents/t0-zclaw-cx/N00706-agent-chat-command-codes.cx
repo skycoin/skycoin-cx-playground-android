@@ -1,0 +1,18 @@
+package main
+
+// AgentChatCommandCode is a slash command of agent_commands.c and
+// local_admin.c, in the order of the words agentChatCommandMatch reads.
+// The local admin commands are AgentChatCommandGpio and the ones after it.
+const (
+	AgentChatCommandStart = iota
+	AgentChatCommandHelp
+	AgentChatCommandSettings
+	AgentChatCommandStop
+	AgentChatCommandResume
+	AgentChatCommandGpio
+	AgentChatCommandDiagnostics
+	AgentChatCommandReboot
+	AgentChatCommandWifi
+	AgentChatCommandBootCount
+	AgentChatCommandFactoryReset
+)

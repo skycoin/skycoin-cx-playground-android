@@ -20,7 +20,8 @@ func BuildDir(dir string, chunkSize int) (*Manifest, map[Hash][]byte, error) {
 }
 
 // ReadDir returns the files of the app directory dir and of its Include
-// list, the Override list replacing files of the same name, with a MetaFile
+// list, the Override list replacing files of the same name and FILES.txt,
+// a file list for readers, left out, with a MetaFile
 // whose Include and Override are empty, ready for Build. A caller
 // can change the files first, as cxmanifest does for the ir and forth forms.
 func ReadDir(dir string) (fstest.MapFS, Meta, error) {
@@ -55,7 +56,7 @@ func ReadDir(dir string) (fstest.MapFS, Meta, error) {
 				return err
 			}
 			rel, err := filepath.Rel(root, p)
-			if err != nil || rel == MetaFile {
+			if err != nil || rel == MetaFile || filepath.Base(rel) == "FILES.txt" {
 				return err
 			}
 			return add(filepath.ToSlash(filepath.Join(prefix, rel)), p)

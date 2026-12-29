@@ -1,0 +1,16 @@
+package main
+
+// Port of agent_persona_name of agent_prompt.c: the word of an
+// AgentPersonaCode, or "" for AgentPersonaUnknown.
+func agentPersonaWordFormat(persona i32) (personaWord str) {
+	personaWord = ""
+	if persona == AgentPersonaNeutral {
+		personaWord = "neutral"
+	} else if persona == AgentPersonaFriendly {
+		personaWord = "friendly"
+	} else if persona == AgentPersonaTechnical {
+		personaWord = "technical"
+	} else if persona == AgentPersonaWitty {
+		personaWord = "witty"
+	}
+}

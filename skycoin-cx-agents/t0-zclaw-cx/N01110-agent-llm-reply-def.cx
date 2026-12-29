@@ -1,0 +1,15 @@
+package main
+
+// AgentLlmReplyDef is the typed HTTP-in of one round, the outputs of
+// llm_request of llm.c and json_parse_response of json_util.c. The raw
+// body of the last attempt is held only between the HTTP call and the
+// reply parse, which decodes it once and clears it. parsed says the reply
+// was JSON that zclaw reads, outputText is its last text block or the API
+// error, and builtinToolCallGid names its tool call, or is zero.
+type AgentLlmReplyDef struct {
+	httpStatusCode i32
+	responseBodyJsonText AgentLlmHttpResponseBodyJsonText
+	parsed bool
+	outputText AgentModelOutputText
+	builtinToolCallGid AgentBuiltinToolCallGid
+}

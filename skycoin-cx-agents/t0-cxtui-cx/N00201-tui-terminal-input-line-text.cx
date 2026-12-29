@@ -1,0 +1,7 @@
+package main
+
+// TuiTerminalInputLineText is one line typed on the terminal: a request for
+// the agent, a command, or a line of a typed program.
+type TuiTerminalInputLineText struct {
+	TuiTerminalInputLineTextStr str
+}

@@ -1,0 +1,9 @@
+package dates
+
+// State is the state of the date module: the port report an HTTP Date that
+// cannot be read goes to. The line count is the agent's, so the agent and
+// both modules write one file.
+type State struct {
+	reportFilePath str
+	reportLineCount *i32
+}

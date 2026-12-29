@@ -1,0 +1,30 @@
+package main
+
+import "dates"
+
+// Port of update_time_window of ratelimit.c, on the clock seconds as int32
+// time split in UTC. A new hour clears the hour count and a new day the
+// day count. dayStarted tells the caller to store the new day, year and
+// count, as update_time_window does with memory_set.
+func agentRateLimitWindowAdvance(window *AgentRateLimitWindow, seconds i64) (dayStarted bool, currentDay i64, currentYear i64) {
+	var now i32 = dates.SecondsWrap(seconds)
+	var year i64
+	var month i64
+	var day i64
+	var hour i64
+	var minute i64
+	var second i64
+	year, month, day, hour, minute, second = dates.CivilSplit(now)
+	currentDay = dates.CivilDaysCount(year, month, day) - dates.CivilDaysCount(year, 1L, 1L)
+	currentYear = year - 1900L
+	if hour != window.windowHourIndex {
+		window.hourRequestCount = 0
+		window.windowHourIndex = hour
+	}
+	dayStarted = currentDay != window.windowDayIndex || currentYear != window.windowYearIndex
+	if dayStarted {
+		window.dayRequestCount = 0
+		window.windowDayIndex = currentDay
+		window.windowYearIndex = currentYear
+	}
+}

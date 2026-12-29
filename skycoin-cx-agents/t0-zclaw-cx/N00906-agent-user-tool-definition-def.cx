@@ -1,0 +1,9 @@
+package main
+
+// Port of user_tool_t of user_tools.h as the host mock keeps it: a tool a
+// person made with create_tool, each field cut to its buffer.
+type AgentUserToolDefinitionDef struct {
+	identifierName AgentUserToolIdentifierName
+	description AgentUserToolDescriptionText
+	action AgentUserToolActionText
+}

@@ -3,17 +3,23 @@
 name = Femtoclaw TUI
 description = cx-tui: chat with the femtoclaw agent and run CX programs
 kind = terminal
-entry = 105-main.cx
+entry = N02501-agent-main.cx
 
 [args]
-++mode=live
-++inbound=tui-inbound-none.txt
+++host-calls=live
+++inbound-file=tui-inbound-none.txt
 
 [include]
-../../femtoclaw-cx
-../../cxtui-cx
-../../cxtui-cx.programs
+../../skycoin-cx-agents/t0-femtoclaw-cx
+../../skycoin-cx-agents/t0-cxtui-cx
+../../skycoin-cx-agents/t0-cxtui-cx.programs
+../../skycoin-cx-agents/t0-cxtui-cx.femtoclaw/N01201-tui-text-join.cx
+../../skycoin-cx-agents/t0-cxtui-cx.femtoclaw/N01202-tui-text-lines-split.cx
+../../skycoin-cx-agents/t0-cxtui-cx.femtoclaw/N01301-tui-model-round-show.cx
+../../skycoin-cx-agents/t0-cxtui-cx.femtoclaw/N01401-tui-agent-turn-run.cx
+../../skycoin-cx-agents/t0-cxtui-cx.femtoclaw/N01501-tui-agent-user-request-queue-end.cx
 
 [override]
-../../cxtui-cx.femtoclaw
-../../femtoclaw-cx.app
+../../skycoin-cx-agents/t0-cxtui-cx.femtoclaw/N02501-agent-main.cx
+../../skycoin-cx-agents/t0-femtoclaw-cx.app
+../../skycoin-cx-agents/t0-cxtui-cx.app

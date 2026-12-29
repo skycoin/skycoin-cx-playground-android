@@ -1,0 +1,16 @@
+package main
+
+import "sys/string"
+
+// Port of agent_parse_persona_name of agent_prompt.c: the persona whose
+// word personaWord is, or AgentPersonaUnknown. The words are those
+// agentPersonaWordFormat gives, in AgentPersonaCode order.
+func agentPersonaWordResolve(personaWord str) (persona i32) {
+	var personaWords []str = []str{"neutral", "friendly", "technical", "witty"}
+	persona = AgentPersonaUnknown
+	for candidate := 0; candidate < AgentPersonaUnknown; candidate++ {
+		if persona == AgentPersonaUnknown && string.EqualityByByteValue(personaWords[candidate], personaWord) {
+			persona = candidate
+		}
+	}
+}

@@ -1,0 +1,70 @@
+package main
+
+import "texts"
+import "sys/string"
+
+// agentChatUserRequestTakeSystemUpdate takes the next user request when no
+// turn is live, the inbound host call for the input queue that agent_task
+// reads. Live requests come from the ++inbound-file file, one per line as
+// channel (telegram or channel), chat id, arrival uptime in milliseconds
+// and text, separated by tabs. The uptime is an input of the request: the
+// agent's clock does not move while it answers one. The request starts a
+// turn. When the requests run out the tick loop ends.
+func agentChatUserRequestTakeSystemUpdate(state *AgentState) { global AgentHostCallModeRecord
+	if state.chatTurnGid.AgentChatTurnGidI64 != 0L || state.chatUserRequestsExhausted {
+		return
+	}
+	var hostCallLog *AgentHostCallLog = &state.hostCallLog
+	var channel str = ""
+	var conversationIdentifier i64 = 0L
+	var arrivalUptimeMicroseconds i64 = 0L
+	var content str = ""
+	if hostCallLog.Replaying(&state.hostCallLogLineMgn) {
+		kind, kindName := hostCallLog.KindPeek(&state.hostCallLogLineMgn)
+		if kind == AgentHostCallKindInboundEnd {
+			var end []str = hostCallLog.Take(&state.hostCallLogLineMgn, AgentHostCallKindInboundEnd, 1)
+			state.chatUserRequestsExhausted = true
+			return
+		}
+		var fields []str = hostCallLog.Take(&state.hostCallLogLineMgn, AgentHostCallKindInbound, 5)
+		if state.oneShot && !string.EqualityByByteValue(fields[4], state.oneShotUserRequest.AgentChatUserRequestTextStr) {
+			agentExecutionFatalStop(AgentExecutionFatalReasonText{AgentExecutionFatalReasonTextStr: "the host call log's inbound message differs from ++task"})
+		}
+		channel = fields[1]
+		conversationIdentifier = string.ParseDecimalI64(fields[2])
+		arrivalUptimeMicroseconds = string.ParseDecimalI64(fields[3])
+		content = fields[4]
+		hostCallLog.userRequestLineIndex = hostCallLog.userRequestLineIndex + 1
+	} else {
+		if hostCallLog.userRequestLineIndex >= len(hostCallLog.userRequestLines) {
+			if hostCallLog.mode == AgentHostCallModeRecord {
+				hostCallLog.Append(&state.textState, []str{"inbound-end"})
+			}
+			state.chatUserRequestsExhausted = true
+			return
+		}
+		var fields []str = hostCallLog.LineFieldsSplit(hostCallLog.userRequestLines[hostCallLog.userRequestLineIndex].AgentHostCallLogEscapedTextStr)
+		hostCallLog.userRequestLineIndex = hostCallLog.userRequestLineIndex + 1
+		if len(fields) != 4 {
+			agentExecutionFatalStop(AgentExecutionFatalReasonText{AgentExecutionFatalReasonTextStr: texts.Join([]str{"inbound line ", i32.str(hostCallLog.userRequestLineIndex), " needs source, chat id, uptime and text"})})
+		}
+		channel = fields[0]
+		conversationIdentifier = string.ParseDecimalI64(fields[1])
+		arrivalUptimeMicroseconds = string.ParseDecimalI64(fields[2]) * 1000L
+		content = fields[3]
+		if hostCallLog.mode == AgentHostCallModeRecord {
+			hostCallLog.Append(&state.textState, []str{"inbound", channel, i64.str(conversationIdentifier), i64.str(arrivalUptimeMicroseconds), content})
+		}
+	}
+	var userRequestGid AgentChatUserRequestGid = state.chatUserRequestMgn.AgentChatUserRequestAllocate()
+	var userRequest *AgentChatUserRequestDef = state.chatUserRequestMgn.AgentChatUserRequestGet(userRequestGid)
+	userRequest.channel.AgentChatChannelNameStr = channel
+	userRequest.conversationIdentifier = conversationIdentifier
+	userRequest.arrivalUptimeMicroseconds = arrivalUptimeMicroseconds
+	userRequest.content.AgentChatUserRequestTextStr = content
+	state.chatTurnGid = state.chatTurnMgn.AgentChatTurnAllocate()
+	var turn *AgentChatTurnDef = state.chatTurnMgn.AgentChatTurnGet(state.chatTurnGid)
+	turn.phaseCode = AgentChatTurnPhaseChatCommandAnswer
+	turn.userRequestGid = userRequestGid
+	turn.completed = false
+}

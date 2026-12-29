@@ -1,0 +1,6 @@
+package main
+
+// TuiProgramSourceText is the source of a CX program the TUI runs.
+type TuiProgramSourceText struct {
+	TuiProgramSourceTextStr str
+}

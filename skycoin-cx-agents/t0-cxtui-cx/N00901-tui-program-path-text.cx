@@ -1,0 +1,7 @@
+package main
+
+// TuiProgramPathText is the sandbox path of a CX program the TUI runs, or
+// typed.cx for a program typed on the terminal.
+type TuiProgramPathText struct {
+	TuiProgramPathTextStr str
+}

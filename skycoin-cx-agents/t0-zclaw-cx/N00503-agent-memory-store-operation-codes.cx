@@ -1,0 +1,10 @@
+package main
+
+// AgentMemoryStoreOperationCode is what a memory tool does with a key, which
+// its refusal of a system key names by the word
+// agentMemoryStoreOperationWordFormat gives.
+const (
+	AgentMemoryStoreOperationWrite = iota
+	AgentMemoryStoreOperationRead
+	AgentMemoryStoreOperationDelete
+)

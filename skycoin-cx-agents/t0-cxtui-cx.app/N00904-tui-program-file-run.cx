@@ -1,0 +1,21 @@
+package main
+
+import "sys/os"
+import "sys/string"
+
+// Changed for CX Playground for Android on 2026-12-29, see README.md.
+
+// tuiProgramFileRun runs the CX program in the sandbox file path. The agents
+// name files from the root, as in /spiffs/primes.cx, and the sandbox does not.
+func tuiProgramFileRun(path TuiProgramPathText) { global TuiTerminalEscapeColorRed
+	var sandboxPath str = path.TuiProgramPathTextStr
+	if string.ByteIndexOfFirstSubstring(sandboxPath, "/") == 0 {
+		sandboxPath = string.SubstringByByteRange(sandboxPath, 1, string.ByteLength(sandboxPath))
+	}
+	sourceText, found := os.ReadAllText(sandboxPath)
+	if !found {
+		tuiLinePrint(TuiTerminalEscapeColorRed, textJoin([]str{"cannot read ", path.TuiProgramPathTextStr}))
+		return
+	}
+	tuiProgramSourceRun(path, TuiProgramSourceText{TuiProgramSourceTextStr: sourceText})
+}

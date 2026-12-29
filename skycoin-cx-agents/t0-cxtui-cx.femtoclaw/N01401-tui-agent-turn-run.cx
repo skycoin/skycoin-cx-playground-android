@@ -1,0 +1,41 @@
+package main
+
+import "texts"
+
+// tuiAgentTurnRun hands one typed request to femtoclaw through its inbound
+// host call, so record and replay keep working: live and record take the
+// request, and replay takes the recorded one instead. The ticks of the
+// systems run until the turn ends, and the round line is shown after each
+// reply parse, while the reply is still live.
+func tuiAgentTurnRun(userRequest AgentChatUserRequestText) { global gTuiState, gAgentState, TuiTerminalEscapeDim, FemtoChatChannelTelegram
+	var state *AgentState = &gAgentState
+	if state.chatUserRequestsExhausted {
+		tuiLinePrint(TuiTerminalEscapeDim, "the host call log holds no further message")
+		return
+	}
+	gTuiState.turnCount = gTuiState.turnCount + 1
+	gTuiState.turnModelRoundCount = 0
+	var lines []AgentHostCallLogEscapedText
+	lines = append(lines, AgentHostCallLogEscapedText{AgentHostCallLogEscapedTextStr: texts.Join([]str{FemtoChatChannelTelegram.AgentChatChannelNameStr, "\t1\t", state.hostCallLog.FieldEscape(userRequest.AgentChatUserRequestTextStr)})})
+	state.hostCallLog.userRequestLines = lines
+	state.hostCallLog.userRequestLineIndex = 0
+	agentChatUserRequestTakeSystemUpdate(state)
+	if state.chatUserRequestsExhausted {
+		tuiLinePrint(TuiTerminalEscapeDim, "the host call log holds no further message")
+		return
+	}
+	for state.chatTurnGid.AgentChatTurnGidI64 != 0L {
+		agentLlmInstructionsBuildSystemUpdate(state)
+		agentLlmRequestBuildSystemUpdate(state)
+		agentLlmHttpCallSystemUpdate(state)
+		var turn *AgentChatTurnDef = state.chatTurnMgn.Get(state.chatTurnGid)
+		var parsing bool = turn.phaseCode == AgentChatTurnPhaseLlmReplyParse
+		agentLlmReplyParseSystemUpdate(state)
+		if parsing {
+			tuiModelRoundShow(state.llmReplyMgn.Get(turn.llmReplyGid), &state.builtinToolCallMgn)
+		}
+		agentBuiltinToolCallRunSystemUpdate(state)
+		agentChatTurnEndSystemUpdate(state)
+	}
+	tuiLinePrint(TuiTerminalEscapeDim, texts.Join([]str{"turn ", i32.str(gTuiState.turnCount), " done after ", i32.str(gTuiState.turnModelRoundCount), " model rounds"}))
+}

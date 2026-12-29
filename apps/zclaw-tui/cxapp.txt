@@ -3,17 +3,23 @@
 name = Zclaw TUI
 description = cx-tui: chat with the zclaw agent and run CX programs
 kind = terminal
-entry = 115-main.cx
+entry = N02701-agent-main.cx
 
 [args]
-++mode=live
-++inbound=tui-inbound-none.txt
+++host-calls=live
+++inbound-file=tui-inbound-none.txt
 
 [include]
-../../zclaw-cx
-../../cxtui-cx
-../../cxtui-cx.programs
+../../skycoin-cx-agents/t0-zclaw-cx
+../../skycoin-cx-agents/t0-cxtui-cx
+../../skycoin-cx-agents/t0-cxtui-cx.programs
+../../skycoin-cx-agents/t0-cxtui-cx.zclaw/N01201-tui-text-join.cx
+../../skycoin-cx-agents/t0-cxtui-cx.zclaw/N01202-tui-text-lines-split.cx
+../../skycoin-cx-agents/t0-cxtui-cx.zclaw/N01301-tui-model-round-show.cx
+../../skycoin-cx-agents/t0-cxtui-cx.zclaw/N01401-tui-agent-turn-run.cx
+../../skycoin-cx-agents/t0-cxtui-cx.zclaw/N01501-tui-agent-user-request-queue-end.cx
 
 [override]
-../../cxtui-cx.zclaw
-../../zclaw-cx.app
+../../skycoin-cx-agents/t0-cxtui-cx.zclaw/N02701-agent-main.cx
+../../skycoin-cx-agents/t0-zclaw-cx.app
+../../skycoin-cx-agents/t0-cxtui-cx.app

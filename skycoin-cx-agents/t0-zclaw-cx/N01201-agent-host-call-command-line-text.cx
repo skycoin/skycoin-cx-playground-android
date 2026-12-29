@@ -1,0 +1,7 @@
+package main
+
+// AgentHostCallCommandLineText is a host command the port runs, the
+// backendstore client of ++host-client-command.
+type AgentHostCallCommandLineText struct {
+	AgentHostCallCommandLineTextStr str
+}

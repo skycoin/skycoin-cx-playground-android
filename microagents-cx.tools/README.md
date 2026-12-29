@@ -864,7 +864,7 @@ checks and the extension are bound read only below `/code-tools`. The
 names, descriptions, schemas and outputs are the same for all three
 agents, which `TestFunctionalCodeToolDefinitionsInPorts` checks.
 
-On the phone the app cannot start the backend, so `AGENT-cx.app`
+On the phone the app cannot start the backend, so `mimiclaw-cx.app`
 replaces `liveToolRun`: run_cx compiles the files with the compiler
 library and runs the image on the vm. It returns compile errors and the
 exit code, but not what the program printed, since skycoin-cx cannot

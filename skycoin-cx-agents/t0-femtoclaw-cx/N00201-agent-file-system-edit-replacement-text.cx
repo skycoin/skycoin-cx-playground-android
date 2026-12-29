@@ -1,0 +1,6 @@
+package main
+
+// AgentFileSystemEditReplacementText is the new_string of an edit_file call.
+type AgentFileSystemEditReplacementText struct {
+	AgentFileSystemEditReplacementTextStr str
+}

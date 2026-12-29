@@ -161,7 +161,9 @@ func run(w *app.Window) error {
 		case app.FrameEvent:
 			gtx := app.NewContext(&ops, e)
 			paint.Fill(gtx.Ops, bg)
-			if u.settings != nil {
+			if u.settings != nil && u.settings.licences != nil {
+				u.layoutLicences(gtx)
+			} else if u.settings != nil {
 				u.layoutSettings(gtx)
 			} else if u.cur == nil {
 				u.layoutList(gtx)
@@ -377,7 +379,7 @@ func (u *ui) launch(a *store.App, prepare func(out io.Writer) (*preparedProgram,
 		}
 		opts := cxrun.Options{Args: p.app.Args, Stderr: programOutput, Libraries: p.libraries}
 		if term != nil {
-			opts.Args = append(append([]string(nil), p.app.Args...), terminalBackendArgument(modelSettings))
+			opts.Args = append(append([]string(nil), p.app.Args...), terminalBackendArguments(modelSettings)...)
 			opts.Stdin, opts.ModelRequest = term.input.reader, modelRequest
 			opts.Stderr = &terminalWarningFilter{out: term.grid}
 		}

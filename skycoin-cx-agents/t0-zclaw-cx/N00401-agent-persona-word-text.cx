@@ -1,0 +1,7 @@
+package main
+
+// AgentPersonaWordText is the persona a set_persona call names, as the
+// model wrote it, before agentPersonaCanonicalResolve reads it.
+type AgentPersonaWordText struct {
+	AgentPersonaWordTextStr str
+}

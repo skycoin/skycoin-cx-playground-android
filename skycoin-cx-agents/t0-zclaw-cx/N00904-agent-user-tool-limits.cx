@@ -1,0 +1,9 @@
+package main
+
+// The user tools of user_tools.h as the host mock keeps them: at most
+// MAX_DYNAMIC_TOOLS of them, and the buffers of user_tool_t, each with its
+// terminating zero.
+var ZclawUserToolMaximumCount i32 = 8
+var ZclawUserToolIdentifierNameCapacityBytes i32 = 24
+var ZclawUserToolDescriptionCapacityBytes i32 = 128
+var ZclawUserToolActionCapacityBytes i32 = 256
