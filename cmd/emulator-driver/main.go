@@ -1,5 +1,6 @@
 // Command emulator-driver drives the CX playground app on an Android device
-// through adb: the rig's headless emulator from docker/emulator, or a phone.
+// through adb: the rig's headless emulator from
+// docker/android-emulator.dockerfile, or a phone.
 //
 //	emulator-driver boot                 start the rig container, wait for boot
 //	emulator-driver build                build the x86_64 APK with make apk

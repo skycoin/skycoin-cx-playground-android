@@ -10,7 +10,7 @@ import (
 )
 
 // rigContainer is the docker container that runs the emulator image from
-// docker/emulator.
+// docker/android-emulator.dockerfile.
 type rigContainer struct {
 	image   string
 	name    string

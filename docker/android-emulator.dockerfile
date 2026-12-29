@@ -55,8 +55,8 @@ COPY --from=sdk /opt/android-sdk/platform-tools /opt/android-sdk/platform-tools
 COPY --from=sdk /opt/android-sdk/system-images /opt/android-sdk/system-images
 COPY --from=sdk /opt/android-sdk/licenses /opt/android-sdk/licenses
 COPY --from=sdk /root/.android /root/.android
-COPY entrypoint.sh /entrypoint.sh
+COPY android-emulator-entrypoint.sh /android-emulator-entrypoint.sh
 ENV PATH=/opt/android-sdk/emulator:/opt/android-sdk/platform-tools:${PATH}
 # 15555 forwards to the emulator's adb port, 15554 to its console.
 EXPOSE 15555 15554
-ENTRYPOINT ["/entrypoint.sh"]
+ENTRYPOINT ["/android-emulator-entrypoint.sh"]

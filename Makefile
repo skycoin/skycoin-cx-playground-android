@@ -67,7 +67,7 @@ RIG_IMAGE ?= cx-android-rig
 EMULATOR_FLAGS ?=
 
 emulator-image: ## Build the headless Android emulator image
-	docker build -t $(RIG_IMAGE) docker/emulator
+	docker build -t $(RIG_IMAGE) -f docker/android-emulator.dockerfile docker
 
 emulator-smoke: ## Boot the rig, build the APK, run every emulator test in tests/, stop the rig
 	docker image inspect $(RIG_IMAGE) > /dev/null 2>&1 || $(MAKE) emulator-image
