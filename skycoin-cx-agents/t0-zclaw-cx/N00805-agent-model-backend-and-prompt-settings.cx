@@ -1,0 +1,14 @@
+package main
+
+// Port of config.h for the anthropic backend with its default model: the
+// URL and model of a request, the most tokens a reply may hold, the
+// response buffer of llm.c, the attempts of a request, and the system
+// prompt of agent_prompt.c with its buffer. BufferBytes is a C buffer with
+// its terminating zero.
+var ZclawModelEndpointUrl AgentModelEndpointUrl = AgentModelEndpointUrl{AgentModelEndpointUrlStr: "https://api.anthropic.com/v1/messages"}
+var ZclawModelIdentifierName AgentModelIdentifierName = AgentModelIdentifierName{AgentModelIdentifierNameStr: "claude-sonnet-4-6"}
+var ZclawModelReplyTokenMaximumCount i32 = 1024
+var ZclawModelResponseBufferBytes i32 = 16384
+var ZclawModelRequestAttemptMaximumCount i32 = 3
+var ZclawModelSystemPromptBufferBytes i32 = 2048
+var ZclawModelSystemPromptBaseText AgentModelSystemPromptText = AgentModelSystemPromptText{AgentModelSystemPromptTextStr: "You are zclaw, an AI agent running on an ESP32 with 400KB RAM and FreeRTOS. You run on the device, not in a cloud session. Be concise. Return plain text only, never markdown. Use tools to control hardware, memory, schedules, personas, and custom tools. When asked for multiple GPIO states, prefer one gpio_read_all call. Use persona tools only when the user explicitly asks to view, set, or reset persona. Do not change persona from casual wording. When asked what is saved or set on the device, verify with tools. When a custom tool returns an action, carry it out with built-in tools."}

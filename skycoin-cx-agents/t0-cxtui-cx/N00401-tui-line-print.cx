@@ -1,0 +1,9 @@
+package main
+
+import "sys/string"
+
+// tuiLinePrint writes text in the style of escape and resets the style
+// after it.
+func tuiLinePrint(escape TuiTerminalEscapeText, text str) { global TuiTerminalEscapeReset
+	string.PrintLine(textJoin([]str{escape.TuiTerminalEscapeTextStr, text, TuiTerminalEscapeReset.TuiTerminalEscapeTextStr}))
+}

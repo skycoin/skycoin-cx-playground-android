@@ -1,0 +1,32 @@
+package main
+
+import "sys/string"
+
+// Port of agent_is_command of agent_commands.c: "/<name>", "/<name> payload"
+// and "/<name>@bot payload", for the name of an AgentChatCommandCode. rest
+// is the request after agentChatCommandWhitespaceSkip.
+func agentChatCommandMatch(rest AgentChatUserRequestText, command i32) (matched bool) {
+	var commandWords []str = []str{"start", "help", "settings", "stop", "resume", "gpio", "diag", "reboot", "wifi", "bootcount", "factory-reset"}
+	matched = false
+	var text str = rest.AgentChatUserRequestTextStr
+	var commandWord str = commandWords[command]
+	var count i32 = string.ByteLength(text)
+	var wordLength i32 = string.ByteLength(commandWord)
+	if count == 0 || !string.EqualityByByteValue(string.SubstringByByteRange(text, 0, 1), "/") {
+		return
+	}
+	if count < 1 + wordLength || !string.EqualityByByteValue(string.SubstringByByteRange(text, 1, 1 + wordLength), commandWord) {
+		return
+	}
+	var cursor i32 = 1 + wordLength
+	if cursor == count {
+		matched = true
+		return
+	}
+	var next str = string.SubstringByByteRange(text, cursor, cursor + 1)
+	if string.EqualityByByteValue(next, " ") || string.EqualityByByteValue(next, "\t") || string.EqualityByByteValue(next, "\r") || string.EqualityByByteValue(next, "\n") {
+		matched = true
+		return
+	}
+	matched = string.EqualityByByteValue(next, "@") && cursor + 1 < count
+}

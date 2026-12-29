@@ -1,0 +1,29 @@
+package main
+
+// AgentBuiltinToolCallDef is the tool_use block of a model reply as
+// json_parse_response of json_util.c gives it, with the arguments its tool
+// reads decoded once from the reply, each with whether the input held it
+// in the form the tool asks for. registered says the name is a built-in
+// tool and kindCode, an AgentBuiltinToolKind, which one the port runs.
+// inputEchoJsonText is the input as the history keeps it.
+type AgentBuiltinToolCallDef struct {
+	identifier AgentBuiltinToolCallIdentifier
+	identifierName AgentBuiltinToolIdentifierName
+	inputEchoJsonText AgentBuiltinToolCallInputEchoJsonText
+	registered bool
+	kindCode i32
+	memoryKey AgentMemoryStoreKeyName
+	memoryKeyPresent bool
+	memoryValue AgentMemoryStoreValueText
+	memoryValuePresent bool
+	personaWord AgentPersonaWordText
+	personaWordPresent bool
+	delayMilliseconds i32
+	delayMillisecondsPresent bool
+	userToolIdentifierName AgentUserToolIdentifierName
+	userToolIdentifierNamePresent bool
+	userToolDescription AgentUserToolDescriptionText
+	userToolDescriptionPresent bool
+	userToolAction AgentUserToolActionText
+	userToolActionPresent bool
+}

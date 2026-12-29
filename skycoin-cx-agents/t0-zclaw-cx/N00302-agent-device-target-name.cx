@@ -1,0 +1,7 @@
+package main
+
+// AgentDeviceTargetName is the chip family the build targets, which the
+// system prompt names.
+type AgentDeviceTargetName struct {
+	AgentDeviceTargetNameStr str
+}

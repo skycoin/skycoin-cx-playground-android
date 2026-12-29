@@ -3,12 +3,12 @@
 name = Femtoclaw replay
 description = Test demo: the femtoclaw CX port replayed from its tape
 kind = console
-entry = 000-configuration-values.cx
+entry = N02501-agent-main.cx
 
 [args]
-++mode=replay
-++tape=replay-determinism.tape.txt
+++host-calls=replay
+++recording-file=replay-determinism.tape.txt
 
 [include]
-../../../femtoclaw-cx
-../../../femtoclaw-cx.test/replay-determinism.tape.txt
+../../../skycoin-cx-agents/t0-femtoclaw-cx
+../../../skycoin-cx-agents/t0-femtoclaw-cx.test/replay-determinism.tape.txt

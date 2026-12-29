@@ -1,0 +1,7 @@
+package main
+
+// AgentUserToolIdentifierName is the name of a user tool made by
+// create_tool, as the model sees it.
+type AgentUserToolIdentifierName struct {
+	AgentUserToolIdentifierNameStr str
+}

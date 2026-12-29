@@ -1,0 +1,30 @@
+package main
+
+import "texts"
+import "sys/string"
+
+// Port of send_response of agent.c with the queues the host harness drains
+// after each request: the channel queue gets the reply cut to its buffer,
+// the Telegram queue the reply and the chat id. Each queued reply is
+// printed, and the printed text is the agent's output. One-shot mode keeps
+// them for the transcript and the last reply as the report.
+func agentChatReplyPush(state *AgentState, content AgentChatReplyText, conversationIdentifier i64) { global ZclawChatChannelSendBufferBytes, ZclawChatTelegramReplyCapacityBytes
+	var channelText str = content.AgentChatReplyTextStr
+	if string.ByteLength(channelText) > ZclawChatChannelSendBufferBytes - 1 {
+		channelText = string.SubstringByByteRange(channelText, 0, ZclawChatChannelSendBufferBytes - 1)
+	}
+	var telegramText str = content.AgentChatReplyTextStr
+	if string.ByteLength(telegramText) > ZclawChatTelegramReplyCapacityBytes - 1 {
+		telegramText = string.SubstringByByteRange(telegramText, 0, ZclawChatTelegramReplyCapacityBytes - 1)
+	}
+	var channelHeader AgentChatReplyHeaderText = AgentChatReplyHeaderText{AgentChatReplyHeaderTextStr: texts.Join([]str{"--- channel bytes=", i32.str(string.ByteLength(channelText))})}
+	var telegramHeader AgentChatReplyHeaderText = AgentChatReplyHeaderText{AgentChatReplyHeaderTextStr: texts.Join([]str{"--- telegram chat_id=", i64.str(conversationIdentifier), " bytes=", i32.str(string.ByteLength(telegramText))})}
+	var printed AgentChatTranscriptText = AgentChatTranscriptText{AgentChatTranscriptTextStr: texts.Join([]str{channelHeader.AgentChatReplyHeaderTextStr, "\n", channelText, "\n", telegramHeader.AgentChatReplyHeaderTextStr, "\n", telegramText})}
+	if state.oneShot {
+		state.transcript.AgentChatTranscriptTextStr = texts.Join([]str{state.transcript.AgentChatTranscriptTextStr, printed.AgentChatTranscriptTextStr, "\n"})
+		state.oneShotReply = content
+		state.oneShotFailed = string.ByteIndexOfFirstSubstring(content.AgentChatReplyTextStr, "Error: ") == 0
+		return
+	}
+	string.PrintLine(printed.AgentChatTranscriptTextStr)
+}

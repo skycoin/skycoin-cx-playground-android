@@ -1,0 +1,8 @@
+package main
+
+// AgentChatTranscriptText is replies as the queues print them, with their
+// headers. agentRunStageFinish writes those of a one-shot run to
+// ++transcript-file.
+type AgentChatTranscriptText struct {
+	AgentChatTranscriptTextStr str
+}

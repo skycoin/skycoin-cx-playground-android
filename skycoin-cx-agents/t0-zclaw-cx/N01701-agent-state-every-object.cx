@@ -1,0 +1,50 @@
+package main
+
+import "texts"
+import "dates"
+
+// AgentState is the one state of zclaw. It owns every manager, so every
+// managed object is named by a Gid, and the states of the t0-text and t0-date
+// modules, which write to the port report whose lines portReportLineCount
+// counts. chatTurnGid is the live turn, or zero. The static state of
+// agent.c and ratelimit.c, and the store of memory.c as the host mock
+// keeps it, live here too: persona is an AgentPersonaCode. The settings
+// come from the command line in the setup stage, and the load stage reads
+// the files they name, such as clockOverrideFilePath and inboundFilePath.
+type AgentState struct {
+	textState texts.State
+	dateState dates.State
+	portReportLineCount i32
+	hostCallLog AgentHostCallLog
+	hostCallLogLineMgn AgentHostCallLogLineMgn
+	clockOverrideMgn AgentClockOverrideMgn
+	chatUserRequestMgn AgentChatUserRequestMgn
+	chatTurnMgn AgentChatTurnMgn
+	builtinToolDefinitionMgn AgentBuiltinToolDefinitionMgn
+	builtinToolCallMgn AgentBuiltinToolCallMgn
+	userToolDefinitionMgn AgentUserToolDefinitionMgn
+	llmRequestMgn AgentLlmRequestMgn
+	llmReplyMgn AgentLlmReplyMgn
+	llmConversationEntryMgn AgentLlmConversationEntryMgn
+	llmConversationEntryOrder AgentLlmConversationEntryOrder
+	chatTurnGid AgentChatTurnGid
+	chatUserRequestsExhausted bool
+	memoryStore AgentMemoryStore
+	rateLimitWindow AgentRateLimitWindow
+	persona i32
+	intakePaused bool
+	startReplyUptimeMicroseconds i64
+	nonCommandReplyUptimeMicroseconds i64
+	nonCommandUserRequest AgentChatUserRequestText
+	modelBackendEndpointUrl AgentModelEndpointUrl
+	oneShot bool
+	oneShotUserRequest AgentChatUserRequestText
+	oneShotReply AgentChatReplyText
+	oneShotFailed bool
+	transcriptFilePath AgentFileSystemPathHostText
+	transcript AgentChatTranscriptText
+	clockOverrideFilePath AgentFileSystemPathHostText
+	inboundFilePath AgentFileSystemPathHostText
+	imagePaths []AgentFileSystemPathSandboxText
+	imagePathsGiven bool
+}

@@ -30,6 +30,10 @@ type settingsScreen struct {
 	network       bool
 	networkSwitch widget.Clickable
 	networkStatus string
+
+	// licences is set while the licence texts are open.
+	licences     *licencesScreen
+	licencesOpen widget.Clickable
 }
 
 func newSettingsScreen() *settingsScreen {
@@ -73,6 +77,11 @@ func modelSettingsLoad(test testSettings) modelbackend.Settings {
 
 func (u *ui) layoutSettings(gtx layout.Context) {
 	s := u.settings
+	if s.licencesOpen.Clicked(gtx) {
+		s.licences = newLicencesScreen()
+		u.trace.printf("licences open")
+		u.w.Invalidate()
+	}
 	if u.back.Clicked(gtx) {
 		u.settings = nil
 		u.w.Invalidate()
@@ -213,6 +222,15 @@ func (u *ui) layoutSettings(gtx layout.Context) {
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.text(gtx, refused, s.networkStatus, true) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return row.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.line(gtx, span{fg, "Licence and source"}) })
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.text(gtx, dim, licenceSummary(), true) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return row.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{}.Layout(gtx, button(&s.licencesOpen, "[ show the licences ]"))
+				})
+			}),
 		)
 		// One item that scrolls, as the page is longer than a small screen.
 		return s.scroll.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {

@@ -1,0 +1,5 @@
+package main
+
+// The limits of config.h that ratelimit.c enforces.
+var ZclawRateLimitHourRequestMaximumCount i32 = 100
+var ZclawRateLimitDayRequestMaximumCount i32 = 1000

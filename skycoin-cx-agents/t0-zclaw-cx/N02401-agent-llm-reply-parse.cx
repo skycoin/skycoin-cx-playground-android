@@ -1,0 +1,207 @@
+package main
+
+import "texts"
+import "sys/string"
+
+// agentLlmReplyParseSystemUpdate decodes the reply of a turn in phase
+// LlmReplyParse once, json_parse_response and parse_anthropic_response of
+// json_util.c. A reply cJSON_Parse rejects is not parsed, and the turn
+// rolls back and fails. An error member gives the API error as the output.
+// Else the last text block and the last tool_use block win, as each
+// overwrites the output buffers, and text, name and id are cut to their C
+// buffers. What C passes over without a word, a block without a string
+// type, an error without a message and a reply without content, is
+// reported. A reply that asks for a tool becomes a tool call, and the
+// arguments its tool reads are decoded from its input now, as each tool
+// handler reads its cJSON input. Else the reply is the final answer.
+func agentLlmReplyParseSystemUpdate(state *AgentState) { global ZclawLlmConversationEntryContentCapacityBytes, ZclawBuiltinToolIdentifierNameCapacityBytes, ZclawBuiltinToolCallIdentifierCapacityBytes
+	if state.chatTurnGid.AgentChatTurnGidI64 == 0L {
+		return
+	}
+	var turn *AgentChatTurnDef = state.chatTurnMgn.AgentChatTurnGet(state.chatTurnGid)
+	if turn.phaseCode != AgentChatTurnPhaseLlmReplyParse {
+		return
+	}
+	var textState *texts.State = &state.textState
+	var order *AgentLlmConversationEntryOrder = &state.llmConversationEntryOrder
+	var reply *AgentLlmReplyDef = state.llmReplyMgn.AgentLlmReplyGet(turn.llmReplyGid)
+	var outputLimit i32 = ZclawLlmConversationEntryContentCapacityBytes - 1
+	reply.parsed = false
+	reply.outputText.AgentModelOutputTextStr = ""
+	reply.builtinToolCallGid.AgentBuiltinToolCallGidI64 = 0L
+	var identifierName str = ""
+	var identifier str = ""
+	var inputEcho str = ""
+	var inputNode i32 = -1
+	var tree texts.JsonTree = texts.JsonParse(textState, reply.responseBodyJsonText.AgentLlmHttpResponseBodyJsonTextStr, "model reply")
+	var none AgentLlmHttpResponseBodyJsonText
+	reply.responseBodyJsonText = none
+	if tree.parsed {
+		var errorNode i32 = texts.JsonMemberFind(tree, tree.root, "error")
+		if errorNode >= 0 {
+			var errorText str
+			var errorTextFound bool
+			errorText, errorTextFound = texts.JsonMemberStringFind(textState, tree, errorNode, "message", true)
+			reply.outputText.AgentModelOutputTextStr = "API Error (unknown)"
+			if errorTextFound {
+				var apiError str = string.Concatenation("API Error: ", errorText)
+				if string.ByteLength(apiError) > outputLimit {
+					apiError = string.SubstringByByteRange(apiError, 0, outputLimit)
+				}
+				reply.outputText.AgentModelOutputTextStr = apiError
+			}
+			reply.parsed = true
+		} else {
+			var content i32 = texts.JsonMemberFind(tree, tree.root, "content")
+			if content < 0 || tree.nodes[content].kind != texts.JsonKindArray {
+				texts.JsonProblemReport(textState, tree.context, "no content array, zclaw answers that it cannot parse the reply")
+			} else {
+				var block i32 = tree.nodes[content].child
+				for block >= 0 {
+					var blockType str
+					var typeFound bool
+					blockType, typeFound = texts.JsonMemberStringFind(textState, tree, block, "type", true)
+					if typeFound && string.EqualityByByteValue(blockType, "text") {
+						var blockText str
+						var textFound bool
+						blockText, textFound = texts.JsonMemberStringFind(textState, tree, block, "text", true)
+						if textFound {
+							if string.ByteLength(blockText) > outputLimit {
+								blockText = string.SubstringByByteRange(blockText, 0, outputLimit)
+							}
+							reply.outputText.AgentModelOutputTextStr = blockText
+						}
+					} else if typeFound && string.EqualityByByteValue(blockType, "tool_use") {
+						var nameText str
+						var nameFound bool
+						nameText, nameFound = texts.JsonMemberStringFind(textState, tree, block, "name", true)
+						if nameFound {
+							identifierName = nameText
+							if string.ByteLength(identifierName) > ZclawBuiltinToolIdentifierNameCapacityBytes - 1 {
+								identifierName = string.SubstringByByteRange(identifierName, 0, ZclawBuiltinToolIdentifierNameCapacityBytes - 1)
+							}
+						}
+						var identifierText str
+						var identifierFound bool
+						identifierText, identifierFound = texts.JsonMemberStringFind(textState, tree, block, "id", true)
+						if identifierFound {
+							identifier = identifierText
+							if string.ByteLength(identifier) > ZclawBuiltinToolCallIdentifierCapacityBytes - 1 {
+								identifier = string.SubstringByByteRange(identifier, 0, ZclawBuiltinToolCallIdentifierCapacityBytes - 1)
+							}
+						}
+						var input i32 = texts.JsonMemberFind(tree, block, "input")
+						if input >= 0 {
+							inputEcho = texts.JsonPrint(textState, tree, input, false)
+							inputNode = input
+						}
+					}
+					block = tree.nodes[block].next
+				}
+				reply.parsed = true
+			}
+		}
+	}
+	if !reply.parsed {
+		var marker i32 = turn.conversationEntryStartCount
+		if marker >= 0 && marker < order.entryCount {
+			for entryIndex := marker; entryIndex < order.entryCount; entryIndex++ {
+				state.llmConversationEntryMgn.AgentLlmConversationEntryRelease(order.entryGids[entryIndex])
+			}
+			order.entryCount = marker
+		}
+		agentChatReplyPush(state, AgentChatReplyText{AgentChatReplyTextStr: "Error: Failed to parse LLM response"}, turn.conversationIdentifier)
+		state.llmReplyMgn.AgentLlmReplyRelease(turn.llmReplyGid)
+		turn.llmReplyGid.AgentLlmReplyGidI64 = 0L
+		turn.phaseCode = AgentChatTurnPhaseTurnEnd
+		return
+	}
+	if string.ByteLength(identifierName) > 0 && string.ByteLength(inputEcho) > 0 {
+		reply.builtinToolCallGid = state.builtinToolCallMgn.AgentBuiltinToolCallAllocate()
+		var call *AgentBuiltinToolCallDef = state.builtinToolCallMgn.AgentBuiltinToolCallGet(reply.builtinToolCallGid)
+		call.identifier.AgentBuiltinToolCallIdentifierStr = identifier
+		call.identifierName.AgentBuiltinToolIdentifierNameStr = identifierName
+		call.inputEchoJsonText.AgentBuiltinToolCallInputEchoJsonTextStr = inputEcho
+		call.registered = false
+		var definitionCount i32 = state.builtinToolDefinitionMgn.AgentBuiltinToolDefinitionMgnCountRead()
+		for definitionIndex := 0; definitionIndex < definitionCount; definitionIndex++ {
+			var definition *AgentBuiltinToolDefinitionDef = state.builtinToolDefinitionMgn.AgentBuiltinToolDefinitionGet(state.builtinToolDefinitionMgn.AgentBuiltinToolDefinitionGidCompose(definitionIndex))
+			if string.EqualityByByteValue(definition.identifierName.AgentBuiltinToolIdentifierNameStr, identifierName) {
+				call.registered = true
+			}
+		}
+		var kind i32 = agentBuiltinToolKindResolve(call.identifierName)
+		call.kindCode = kind
+		var registered bool = call.registered
+		var inputTree texts.JsonTree = tree
+		inputTree.context = string.Concatenation(identifierName, " input")
+		var argumentText str
+		var argumentFound bool
+		if registered && (kind == AgentBuiltinToolKindMemorySet || kind == AgentBuiltinToolKindMemoryGet || kind == AgentBuiltinToolKindMemoryDelete) {
+			argumentText, argumentFound = texts.JsonMemberStringFind(textState, inputTree, inputNode, "key", true)
+			call.memoryKey.AgentMemoryStoreKeyNameStr = argumentText
+			call.memoryKeyPresent = argumentFound
+		}
+		if registered && kind == AgentBuiltinToolKindMemorySet && argumentFound {
+			argumentText, argumentFound = texts.JsonMemberStringFind(textState, inputTree, inputNode, "value", true)
+			call.memoryValue.AgentMemoryStoreValueTextStr = argumentText
+			call.memoryValuePresent = argumentFound
+		}
+		if registered && kind == AgentBuiltinToolKindSetPersona {
+			argumentText, argumentFound = texts.JsonMemberStringFind(textState, inputTree, inputNode, "persona", true)
+			call.personaWord.AgentPersonaWordTextStr = argumentText
+			call.personaWordPresent = argumentFound
+		}
+		if registered && kind == AgentBuiltinToolKindDelay {
+			call.delayMilliseconds = 0
+			call.delayMillisecondsPresent = false
+			var member i32 = texts.JsonMemberFind(inputTree, inputNode, "milliseconds")
+			if member < 0 {
+				texts.JsonProblemReport(textState, inputTree.context, "no member milliseconds")
+			} else if inputTree.nodes[member].kind != texts.JsonKindNumber {
+				texts.JsonProblemReport(textState, inputTree.context, "the member milliseconds is not a number")
+			} else {
+				call.delayMilliseconds = inputTree.nodes[member].numberInt
+				call.delayMillisecondsPresent = true
+			}
+		}
+		if registered && kind == AgentBuiltinToolKindCreateTool {
+			argumentText, argumentFound = texts.JsonMemberStringFind(textState, inputTree, inputNode, "name", true)
+			call.userToolIdentifierName.AgentUserToolIdentifierNameStr = argumentText
+			call.userToolIdentifierNamePresent = argumentFound
+			argumentText, argumentFound = texts.JsonMemberStringFind(textState, inputTree, inputNode, "description", true)
+			call.userToolDescription.AgentUserToolDescriptionTextStr = argumentText
+			call.userToolDescriptionPresent = argumentFound
+			argumentText, argumentFound = texts.JsonMemberStringFind(textState, inputTree, inputNode, "action", true)
+			call.userToolAction.AgentUserToolActionTextStr = argumentText
+			call.userToolActionPresent = argumentFound
+		}
+		if registered && kind == AgentBuiltinToolKindDeleteUserTool {
+			argumentText, argumentFound = texts.JsonMemberStringFind(textState, inputTree, inputNode, "name", true)
+			call.userToolIdentifierName.AgentUserToolIdentifierNameStr = argumentText
+			call.userToolIdentifierNamePresent = argumentFound
+		}
+		turn.phaseCode = AgentChatTurnPhaseBuiltinToolCallRun
+		return
+	}
+	var answer AgentChatReplyText = AgentChatReplyText{AgentChatReplyTextStr: reply.outputText.AgentModelOutputTextStr}
+	if string.ByteLength(answer.AgentChatReplyTextStr) == 0 {
+		answer.AgentChatReplyTextStr = "(No response from Claude)"
+	}
+	var entryGid AgentLlmConversationEntryGid = state.llmConversationEntryMgn.AgentLlmConversationEntryAllocate()
+	var entry *AgentLlmConversationEntryDef = state.llmConversationEntryMgn.AgentLlmConversationEntryGet(entryGid)
+	entry.kindCode = AgentLlmConversationEntryKindAssistantText
+	entry.contentText.AgentLlmConversationEntryContentTextStr = answer.AgentChatReplyTextStr
+	entry.contentTruncated = false
+	entry.builtinToolCallIdentifier.AgentBuiltinToolCallIdentifierStr = ""
+	entry.builtinToolIdentifierName.AgentBuiltinToolIdentifierNameStr = ""
+	var droppedGid AgentLlmConversationEntryGid = state.llmConversationEntryOrder.Append(entryGid)
+	if droppedGid.AgentLlmConversationEntryGidI64 != 0L {
+		state.llmConversationEntryMgn.AgentLlmConversationEntryRelease(droppedGid)
+	}
+	agentChatReplyPush(state, answer, turn.conversationIdentifier)
+	state.llmReplyMgn.AgentLlmReplyRelease(turn.llmReplyGid)
+	turn.llmReplyGid.AgentLlmReplyGidI64 = 0L
+	turn.completed = true
+	turn.phaseCode = AgentChatTurnPhaseTurnEnd
+}

@@ -1,0 +1,13 @@
+package main
+
+// AgentHostCallKind is the kind of host call a host call log line holds, in the
+// order of the words AgentHostCallLog.KindPeek reads. A word that is
+// no kind, or the end of the host call log, is AgentHostCallKindUnknown.
+const (
+	AgentHostCallKindInbound = iota
+	AgentHostCallKindInboundEnd
+	AgentHostCallKindClock
+	AgentHostCallKindNetRequest
+	AgentHostCallKindNetReply
+	AgentHostCallKindUnknown
+)

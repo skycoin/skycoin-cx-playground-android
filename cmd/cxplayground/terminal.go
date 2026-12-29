@@ -333,16 +333,17 @@ func (s *terminalSession) stop() {
 	s.cancel()
 }
 
-// terminalBackendArgument is the ++backend argument of a terminal app, the
-// URL the agents record on their tape for each model request.
-func terminalBackendArgument(settings modelbackend.Settings) string {
+// terminalBackendArguments are the arguments of a terminal app with the
+// URL the agents record for each model request. Mimiclaw reads ++backend, the
+// agents of skycoin-cx-agents read ++model-backend-url.
+func terminalBackendArguments(settings modelbackend.Settings) []string {
+	backend := settings.Endpoint()
 	if settings.Provider == modelbackend.ProviderBackend {
-		return "++backend=" + strings.TrimSuffix(settings.Endpoint(), "/v1/messages")
+		backend = strings.TrimSuffix(backend, "/v1/messages")
+	} else if u, err := url.Parse(backend); err == nil {
+		backend = u.Scheme + "://" + u.Host
 	}
-	if u, err := url.Parse(settings.Endpoint()); err == nil {
-		return "++backend=" + u.Scheme + "://" + u.Host
-	}
-	return "++backend=" + settings.Endpoint()
+	return []string{"++backend=" + backend, "++model-backend-url=" + backend}
 }
 
 // layoutTerminal draws the grid, sends typed text to the line being typed

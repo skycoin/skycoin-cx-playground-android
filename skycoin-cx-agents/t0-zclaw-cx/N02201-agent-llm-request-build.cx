@@ -1,0 +1,54 @@
+package main
+
+// agentLlmRequestBuildSystemUpdate starts the next round of a turn in phase
+// LlmRequestBuild, a pass of the round loop of process_message of agent.c:
+// past MAX_TOOL_ROUNDS the turn ends with its limit reply, else the typed
+// request of build_anthropic_request of json_util.c is filled, with the
+// system prompt of the current persona. ++image-paths attaches its images
+// to the last user request of the history. It writes no JSON.
+func agentLlmRequestBuildSystemUpdate(state *AgentState) { global ZclawAgentBuiltinToolIterationMaximumCount, ZclawModelIdentifierName, ZclawModelReplyTokenMaximumCount
+	if state.chatTurnGid.AgentChatTurnGidI64 == 0L {
+		return
+	}
+	var turn *AgentChatTurnDef = state.chatTurnMgn.AgentChatTurnGet(state.chatTurnGid)
+	if turn.phaseCode != AgentChatTurnPhaseLlmRequestBuild {
+		return
+	}
+	if turn.llmHttpCallCount >= ZclawAgentBuiltinToolIterationMaximumCount {
+		var limitReply AgentChatReplyText = AgentChatReplyText{AgentChatReplyTextStr: "(Reached max tool iterations)"}
+		var limitEntryGid AgentLlmConversationEntryGid = state.llmConversationEntryMgn.AgentLlmConversationEntryAllocate()
+		var limitEntry *AgentLlmConversationEntryDef = state.llmConversationEntryMgn.AgentLlmConversationEntryGet(limitEntryGid)
+		limitEntry.kindCode = AgentLlmConversationEntryKindAssistantText
+		limitEntry.contentText.AgentLlmConversationEntryContentTextStr = limitReply.AgentChatReplyTextStr
+		limitEntry.contentTruncated = false
+		limitEntry.builtinToolCallIdentifier.AgentBuiltinToolCallIdentifierStr = ""
+		limitEntry.builtinToolIdentifierName.AgentBuiltinToolIdentifierNameStr = ""
+		var droppedGid AgentLlmConversationEntryGid = state.llmConversationEntryOrder.Append(limitEntryGid)
+		if droppedGid.AgentLlmConversationEntryGidI64 != 0L {
+			state.llmConversationEntryMgn.AgentLlmConversationEntryRelease(droppedGid)
+		}
+		agentChatReplyPush(state, limitReply, turn.conversationIdentifier)
+		turn.phaseCode = AgentChatTurnPhaseTurnEnd
+		return
+	}
+	turn.llmRequestGid = state.llmRequestMgn.AgentLlmRequestAllocate()
+	var request *AgentLlmRequestDef = state.llmRequestMgn.AgentLlmRequestGet(turn.llmRequestGid)
+	request.modelIdentifierName = ZclawModelIdentifierName
+	request.replyTokenLimitCount = ZclawModelReplyTokenMaximumCount
+	request.instructionsText = agentModelSystemPromptBuild(state.persona)
+	request.conversationEntryCount = state.llmConversationEntryOrder.entryCount
+	request.builtinToolDefinitionCount = state.builtinToolDefinitionMgn.AgentBuiltinToolDefinitionMgnCountRead()
+	request.userToolDefinitionCount = state.userToolDefinitionMgn.AgentUserToolDefinitionMgnCountRead()
+	request.imageEntryIndex = -1
+	if state.imagePathsGiven {
+		for entryIndex := 0; entryIndex < request.conversationEntryCount; entryIndex++ {
+			var entry *AgentLlmConversationEntryDef = state.llmConversationEntryMgn.AgentLlmConversationEntryGet(state.llmConversationEntryOrder.entryGids[entryIndex])
+			if entry.kindCode == AgentLlmConversationEntryKindUserRequest {
+				request.imageEntryIndex = entryIndex
+			}
+		}
+	}
+	request.bodyEncoded = false
+	request.httpAttemptCount = 0
+	turn.phaseCode = AgentChatTurnPhaseLlmHttpCall
+}

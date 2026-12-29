@@ -1,0 +1,6 @@
+package main
+
+// The history of agent.c: at most MAX_HISTORY entries, each content cut to
+// the buffer of conversation_msg_t with its terminating zero.
+var ZclawAgentHistoryEntryMaximumCount i32 = 24
+var ZclawLlmConversationEntryContentCapacityBytes i32 = 1024

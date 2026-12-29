@@ -1,0 +1,7 @@
+package main
+
+// agentExecutionErrorReply is the reply of a turn that failed and
+// agentExecutionWorkingReply the status agent_loop.c sends when a turn
+// starts. They are variables, as a CX constant cannot hold a struct.
+var agentExecutionErrorReply AgentChatReplyText = AgentChatReplyText{AgentChatReplyTextStr: "Sorry, I encountered an error."}
+var agentExecutionWorkingReply AgentChatReplyText = AgentChatReplyText{AgentChatReplyTextStr: "femto is working..."}

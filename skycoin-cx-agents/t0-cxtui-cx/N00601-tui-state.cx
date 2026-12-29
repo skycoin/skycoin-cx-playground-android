@@ -1,0 +1,10 @@
+package main
+
+// TuiState is the state of the TUI between lines.
+type TuiState struct {
+	agentName TuiAgentName
+	turnCount i32
+	modelRoundCount i32
+	turnModelRoundCount i32
+	startNanoseconds i64
+}

@@ -1,0 +1,11 @@
+package main
+
+// The escape sequences the TUI writes: clear the screen, the dim and bold
+// styles, three colors, and the reset after each of them.
+var TuiTerminalEscapeScreenClear TuiTerminalEscapeText = TuiTerminalEscapeText{TuiTerminalEscapeTextStr: "\033[2J\033[H"}
+var TuiTerminalEscapeDim TuiTerminalEscapeText = TuiTerminalEscapeText{TuiTerminalEscapeTextStr: "\033[2m"}
+var TuiTerminalEscapeBold TuiTerminalEscapeText = TuiTerminalEscapeText{TuiTerminalEscapeTextStr: "\033[1m"}
+var TuiTerminalEscapeColorCyan TuiTerminalEscapeText = TuiTerminalEscapeText{TuiTerminalEscapeTextStr: "\033[36m"}
+var TuiTerminalEscapeColorGreen TuiTerminalEscapeText = TuiTerminalEscapeText{TuiTerminalEscapeTextStr: "\033[32m"}
+var TuiTerminalEscapeColorRed TuiTerminalEscapeText = TuiTerminalEscapeText{TuiTerminalEscapeTextStr: "\033[31m"}
+var TuiTerminalEscapeReset TuiTerminalEscapeText = TuiTerminalEscapeText{TuiTerminalEscapeTextStr: "\033[0m"}

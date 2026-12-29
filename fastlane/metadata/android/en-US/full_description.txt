@@ -24,3 +24,7 @@ The agents need a language model, and the app has none in it. It uses a server t
 <b>Privacy</b>
 
 There is no account, no advertising and no tracking. The only permission is internet access. Programs from the network are off until you turn them on in settings. Benchmark results stay on the phone unless you tap upload, and the app shows what it sends, and where, before it asks you to confirm.
+
+<b>Licence</b>
+
+CX Playground is free software under the GNU Affero General Public License, version 3 only (AGPL-3.0-only). The source is at https://github.com/skycoin/skycoin-cx-playground-android

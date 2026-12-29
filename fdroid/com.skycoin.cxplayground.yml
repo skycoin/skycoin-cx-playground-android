@@ -18,11 +18,14 @@
 #
 # The listing is in fastlane/metadata/android/en-US, and the version in
 # version.properties. srclibs go is the one fdroiddata has.
+#
+# License is the one of the app as a whole. The code of the repository outside
+# of skycoin-cx-agents/ is BSD-1-Clause, see README.md.
 
 Categories:
   - AI Chat
   - Development
-License: BSD-1-Clause
+License: AGPL-3.0-only
 AuthorName: Skycoin
 WebSite: https://www.skycoin.com
 SourceCode: https://github.com/skycoin/skycoin-cx-playground-android

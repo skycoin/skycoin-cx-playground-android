@@ -1,0 +1,7 @@
+package main
+
+// AgentExecutionFatalReasonText says why a run stops with FATAL, mostly a
+// replay that left its host call log.
+type AgentExecutionFatalReasonText struct {
+	AgentExecutionFatalReasonTextStr str
+}

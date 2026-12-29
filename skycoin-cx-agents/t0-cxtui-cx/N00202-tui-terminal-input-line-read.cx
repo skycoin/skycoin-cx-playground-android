@@ -1,0 +1,20 @@
+package main
+
+import "sys/os"
+import "sys/string"
+
+// tuiTerminalInputLineRead reads one line of the terminal with the terminal
+// library. found is false at the end of the input.
+func tuiTerminalInputLineRead() (line TuiTerminalInputLineText, found bool) {
+	var buffer [4096]ui8
+	var length i32 = os.InputLineRead(buffer)
+	line.TuiTerminalInputLineTextStr = ""
+	found = length >= 0
+	var bytes []ui8
+	for i := 0; i < length; i++ {
+		bytes = append(bytes, buffer[i])
+	}
+	if length > 0 {
+		line.TuiTerminalInputLineTextStr = string.StringOfBytes(bytes)
+	}
+}

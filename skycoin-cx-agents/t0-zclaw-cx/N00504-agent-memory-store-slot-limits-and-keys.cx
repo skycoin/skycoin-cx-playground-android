@@ -1,0 +1,13 @@
+package main
+
+// The key value store of mock_memory.c: 16 entries with keys of up to 31
+// bytes and values of up to 511 bytes. The keys of nvs_keys.h and
+// memory_keys.h the port writes, and the prefix of a user key.
+var ZclawMemoryStoreSlotCount i32 = 16
+var ZclawMemoryStoreKeyMaximumBytes i32 = 31
+var ZclawMemoryStoreValueMaximumBytes i32 = 511
+var ZclawMemoryStoreUserKeyPrefixText str = "u_"
+var ZclawMemoryStoreKeyPersona AgentMemoryStoreKeyName = AgentMemoryStoreKeyName{AgentMemoryStoreKeyNameStr: "persona"}
+var ZclawMemoryStoreKeyRateLimitDay AgentMemoryStoreKeyName = AgentMemoryStoreKeyName{AgentMemoryStoreKeyNameStr: "rl_day"}
+var ZclawMemoryStoreKeyRateLimitYear AgentMemoryStoreKeyName = AgentMemoryStoreKeyName{AgentMemoryStoreKeyNameStr: "rl_year"}
+var ZclawMemoryStoreKeyRateLimitDayCount AgentMemoryStoreKeyName = AgentMemoryStoreKeyName{AgentMemoryStoreKeyNameStr: "rl_daily"}

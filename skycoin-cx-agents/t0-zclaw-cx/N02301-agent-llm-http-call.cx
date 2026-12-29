@@ -1,0 +1,231 @@
+package main
+
+import "texts"
+import "sys/string"
+import "sys/time"
+
+// agentLlmHttpCallSystemUpdate makes the LLM call of a turn in phase
+// LlmHttpCall, the HTTP boundary, as process_message of agent.c and
+// llm_request of llm.c do for the anthropic backend. The first tick of a
+// round encodes the typed request once into the body build_anthropic_request
+// of json_util.c prints with cJSON_PrintUnformatted, reporting bytes that
+// are not UTF-8 as cJSON copies them, then checks the rate limit of
+// ratelimit_check. Each tick makes one attempt: a replay checks that the
+// request is byte for byte the recorded one, and a live request goes to the
+// ++model-backend-url server. A status other than 200, or a body that does
+// not fit the response buffer, fails the attempt, and the turn fails after
+// the last one. A good attempt is counted by ratelimit_record_request and
+// goes to the reply parse. The clock and memory host calls of the rate
+// limit are made in place. The history keeps a tool input as the reply
+// printed it, so it is sent as it is, and as {} when history_add cut it,
+// as C sends what cJSON_Parse rejects.
+func agentLlmHttpCallSystemUpdate(state *AgentState) { global AgentHostCallModeRecord, ZclawModelEndpointUrl, ZclawModelResponseBufferBytes, ZclawModelRequestAttemptMaximumCount, ZclawRateLimitHourRequestMaximumCount, ZclawRateLimitDayRequestMaximumCount, ZclawMemoryStoreKeyRateLimitDay, ZclawMemoryStoreKeyRateLimitYear, ZclawMemoryStoreKeyRateLimitDayCount
+	if state.chatTurnGid.AgentChatTurnGidI64 == 0L {
+		return
+	}
+	var turn *AgentChatTurnDef = state.chatTurnMgn.AgentChatTurnGet(state.chatTurnGid)
+	if turn.phaseCode != AgentChatTurnPhaseLlmHttpCall {
+		return
+	}
+	var hostCallLog *AgentHostCallLog = &state.hostCallLog
+	var lines *AgentHostCallLogLineMgn = &state.hostCallLogLineMgn
+	var textState *texts.State = &state.textState
+	var order *AgentLlmConversationEntryOrder = &state.llmConversationEntryOrder
+	var request *AgentLlmRequestDef = state.llmRequestMgn.AgentLlmRequestGet(turn.llmRequestGid)
+	if !request.bodyEncoded {
+		var text str = texts.Join([]str{"{\"model\":", texts.JsonStringQuote(textState, request.modelIdentifierName.AgentModelIdentifierNameStr), ",\"max_tokens\":", i32.str(request.replyTokenLimitCount), ",\"system\":", texts.JsonStringQuote(textState, request.instructionsText.AgentModelSystemPromptTextStr), ",\"messages\":["})
+		var imageBlocks str = ""
+		if state.imagePathsGiven {
+			for imageIndex := 0; imageIndex < len(state.imagePaths); imageIndex++ {
+				imageBlocks = texts.Join([]str{imageBlocks, "{\"type\":\"image\",\"source\":{\"type\":\"spiffs\",\"path\":", texts.JsonStringQuote(textState, state.imagePaths[imageIndex].AgentFileSystemPathSandboxTextStr), "}},"})
+			}
+		}
+		var written i32 = 0
+		for entryIndex := 0; entryIndex < request.conversationEntryCount; entryIndex++ {
+			var entry *AgentLlmConversationEntryDef = state.llmConversationEntryMgn.AgentLlmConversationEntryGet(order.entryGids[entryIndex])
+			var content str = entry.contentText.AgentLlmConversationEntryContentTextStr
+			var message str = ""
+			if entry.kindCode == AgentLlmConversationEntryKindBuiltinToolCall {
+				var input str = content
+				if entry.contentTruncated {
+					input = "{}"
+					texts.JsonProblemReport(textState, "history tool input", "C sends {} for an input history_add cut")
+				}
+				message = texts.Join([]str{"{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":", texts.JsonStringQuote(textState, entry.builtinToolCallIdentifier.AgentBuiltinToolCallIdentifierStr), ",\"name\":", texts.JsonStringQuote(textState, entry.builtinToolIdentifierName.AgentBuiltinToolIdentifierNameStr), ",\"input\":", input, "}]}"})
+			} else if entry.kindCode == AgentLlmConversationEntryKindBuiltinToolCallOutput {
+				var identifier str = entry.builtinToolCallIdentifier.AgentBuiltinToolCallIdentifierStr
+				var callFound bool = false
+				if string.ByteLength(identifier) > 0 {
+					for priorIndex := 0; priorIndex < entryIndex; priorIndex++ {
+						var prior *AgentLlmConversationEntryDef = state.llmConversationEntryMgn.AgentLlmConversationEntryGet(order.entryGids[priorIndex])
+						if prior.kindCode == AgentLlmConversationEntryKindBuiltinToolCall {
+							if string.EqualityByByteValue(prior.builtinToolCallIdentifier.AgentBuiltinToolCallIdentifierStr, identifier) {
+								callFound = true
+							}
+						}
+					}
+				}
+				if callFound {
+					message = texts.Join([]str{"{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":", texts.JsonStringQuote(textState, identifier), ",\"content\":", texts.JsonStringQuote(textState, content), "}]}"})
+				}
+			} else if entryIndex == request.imageEntryIndex {
+				message = texts.Join([]str{"{\"role\":\"user\",\"content\":[", imageBlocks, "{\"type\":\"text\",\"text\":", texts.JsonStringQuote(textState, content), "}]}"})
+			} else if entry.kindCode == AgentLlmConversationEntryKindUserRequest {
+				message = texts.Join([]str{"{\"role\":\"user\",\"content\":", texts.JsonStringQuote(textState, content), "}"})
+			} else {
+				message = texts.Join([]str{"{\"role\":\"assistant\",\"content\":", texts.JsonStringQuote(textState, content), "}"})
+			}
+			if string.ByteLength(message) > 0 {
+				if written > 0 {
+					text = string.Concatenation(text, ",")
+				}
+				text = string.Concatenation(text, message)
+				written++
+			}
+		}
+		text = string.Concatenation(text, "],\"tools\":[")
+		for definitionIndex := 0; definitionIndex < request.builtinToolDefinitionCount; definitionIndex++ {
+			if definitionIndex > 0 {
+				text = string.Concatenation(text, ",")
+			}
+			var definition *AgentBuiltinToolDefinitionDef = state.builtinToolDefinitionMgn.AgentBuiltinToolDefinitionGet(state.builtinToolDefinitionMgn.AgentBuiltinToolDefinitionGidCompose(definitionIndex))
+			text = string.Concatenation(text, texts.Join([]str{"{\"name\":", texts.JsonStringQuote(textState, definition.identifierName.AgentBuiltinToolIdentifierNameStr), ",\"description\":", texts.JsonStringQuote(textState, definition.description.AgentBuiltinToolDescriptionTextStr), ",\"input_schema\":", definition.inputSchemaJson.AgentBuiltinToolInputSchemaJsonTextStr, "}"}))
+		}
+		for userToolIndex := 0; userToolIndex < request.userToolDefinitionCount; userToolIndex++ {
+			var userTool *AgentUserToolDefinitionDef = state.userToolDefinitionMgn.AgentUserToolDefinitionGet(state.userToolDefinitionMgn.AgentUserToolDefinitionGidCompose(userToolIndex))
+			text = string.Concatenation(text, texts.Join([]str{",{\"name\":", texts.JsonStringQuote(textState, userTool.identifierName.AgentUserToolIdentifierNameStr), ",\"description\":", texts.JsonStringQuote(textState, userTool.description.AgentUserToolDescriptionTextStr), ",\"input_schema\":{\"type\":\"object\",\"properties\":{}}}"}))
+		}
+		request.bodyJsonText.AgentLlmHttpRequestBodyJsonTextStr = string.Concatenation(text, "]}")
+		request.bodyEncoded = true
+		// ratelimit_check of ratelimit.c, after update_time_window on the clock.
+		var checkSeconds i64 = 0L
+		if hostCallLog.Replaying(lines) {
+			var checkClockFields []str = hostCallLog.Take(lines, AgentHostCallKindClock, 2)
+			checkSeconds = string.ParseDecimalI64(checkClockFields[1])
+		} else {
+			checkSeconds = time.UnixMilli() / 1000L
+			var checkOverrideCount i32 = state.clockOverrideMgn.AgentClockOverrideMgnCountRead()
+			if checkOverrideCount > 0 {
+				var checkOverrideIndex i32 = hostCallLog.clockOverrideIndex
+				if checkOverrideIndex >= checkOverrideCount {
+					checkOverrideIndex = checkOverrideCount - 1
+				}
+				var checkOverride *AgentClockOverrideDef = state.clockOverrideMgn.AgentClockOverrideGet(state.clockOverrideMgn.AgentClockOverrideGidCompose(checkOverrideIndex))
+				checkSeconds = checkOverride.unixSeconds
+				hostCallLog.clockOverrideIndex = hostCallLog.clockOverrideIndex + 1
+			}
+			if hostCallLog.mode == AgentHostCallModeRecord {
+				hostCallLog.Append(textState, []str{"clock", i64.str(checkSeconds)})
+			}
+		}
+		checkDayStarted, checkDay, checkYear := agentRateLimitWindowAdvance(&state.rateLimitWindow, checkSeconds)
+		if checkDayStarted {
+			var checkDayStored bool = state.memoryStore.ValueWrite(ZclawMemoryStoreKeyRateLimitDay, AgentMemoryStoreValueText{AgentMemoryStoreValueTextStr: i64.str(checkDay)})
+			var checkYearStored bool = state.memoryStore.ValueWrite(ZclawMemoryStoreKeyRateLimitYear, AgentMemoryStoreValueText{AgentMemoryStoreValueTextStr: i64.str(checkYear)})
+			var checkCountStored bool = state.memoryStore.ValueWrite(ZclawMemoryStoreKeyRateLimitDayCount, AgentMemoryStoreValueText{AgentMemoryStoreValueTextStr: "0"})
+		}
+		var refusal str = ""
+		if state.rateLimitWindow.hourRequestCount >= ZclawRateLimitHourRequestMaximumCount {
+			refusal = texts.Join([]str{"Rate limited: ", i32.str(state.rateLimitWindow.hourRequestCount), "/", i32.str(ZclawRateLimitHourRequestMaximumCount), " requests this hour. Try again later."})
+		} else if state.rateLimitWindow.dayRequestCount >= ZclawRateLimitDayRequestMaximumCount {
+			refusal = texts.Join([]str{"Daily limit reached: ", i32.str(state.rateLimitWindow.dayRequestCount), "/", i32.str(ZclawRateLimitDayRequestMaximumCount), " requests today. Resets at midnight."})
+		}
+		if string.ByteLength(refusal) > 0 {
+			var refusalMarker i32 = turn.conversationEntryStartCount
+			if refusalMarker >= 0 && refusalMarker < order.entryCount {
+				for refusalIndex := refusalMarker; refusalIndex < order.entryCount; refusalIndex++ {
+					state.llmConversationEntryMgn.AgentLlmConversationEntryRelease(order.entryGids[refusalIndex])
+				}
+				order.entryCount = refusalMarker
+			}
+			agentChatReplyPush(state, AgentChatReplyText{AgentChatReplyTextStr: refusal}, turn.conversationIdentifier)
+			state.llmRequestMgn.AgentLlmRequestRelease(turn.llmRequestGid)
+			turn.llmRequestGid.AgentLlmRequestGidI64 = 0L
+			turn.phaseCode = AgentChatTurnPhaseTurnEnd
+			return
+		}
+	}
+	var body AgentLlmHttpRequestBodyJsonText = request.bodyJsonText
+	var url AgentModelEndpointUrl = ZclawModelEndpointUrl
+	var status i32 = 0
+	var response AgentLlmHttpResponseBodyJsonText = AgentLlmHttpResponseBodyJsonText{AgentLlmHttpResponseBodyJsonTextStr: ""}
+	if hostCallLog.Replaying(lines) {
+		var requestFields []str = hostCallLog.Take(lines, AgentHostCallKindNetRequest, 3)
+		if !string.EqualityByByteValue(requestFields[1], url.AgentModelEndpointUrlStr) {
+			agentExecutionFatalStop(AgentExecutionFatalReasonText{AgentExecutionFatalReasonTextStr: texts.Join([]str{"net-request to '", url.AgentModelEndpointUrlStr, "', the host call log has '", requestFields[1], "'"})})
+		}
+		if !string.EqualityByByteValue(requestFields[2], body.AgentLlmHttpRequestBodyJsonTextStr) {
+			agentExecutionFatalStop(AgentExecutionFatalReasonText{AgentExecutionFatalReasonTextStr: texts.Join([]str{"net-request body of ", i32.str(string.ByteLength(body.AgentLlmHttpRequestBodyJsonTextStr)), " bytes differs from the ", i32.str(string.ByteLength(requestFields[2])), " recorded bytes"})})
+		}
+		var replyFields []str = hostCallLog.Take(lines, AgentHostCallKindNetReply, 3)
+		status = string.ParseDecimalI32(replyFields[1])
+		response.AgentLlmHttpResponseBodyJsonTextStr = replyFields[2]
+	} else {
+		var imageFields []str
+		status, response, imageFields = agentHostCallLiveModelRequestPost(textState, hostCallLog.hostClientCommand, state.modelBackendEndpointUrl, body)
+		if hostCallLog.mode == AgentHostCallModeRecord {
+			for imageIndex := 0; imageIndex + 4 < len(imageFields); imageIndex = imageIndex + 5 {
+				hostCallLog.Append(textState, []str{imageFields[imageIndex], imageFields[imageIndex + 1], imageFields[imageIndex + 2], imageFields[imageIndex + 3], imageFields[imageIndex + 4]})
+			}
+			hostCallLog.Append(textState, []str{"net-request", url.AgentModelEndpointUrlStr, body.AgentLlmHttpRequestBodyJsonTextStr})
+			hostCallLog.Append(textState, []str{"net-reply", i32.str(status), response.AgentLlmHttpResponseBodyJsonTextStr})
+		}
+	}
+	request.httpAttemptCount = request.httpAttemptCount + 1
+	if turn.llmReplyGid.AgentLlmReplyGidI64 == 0L {
+		turn.llmReplyGid = state.llmReplyMgn.AgentLlmReplyAllocate()
+	}
+	var reply *AgentLlmReplyDef = state.llmReplyMgn.AgentLlmReplyGet(turn.llmReplyGid)
+	reply.httpStatusCode = status
+	reply.responseBodyJsonText = response
+	if status != 200 || string.ByteLength(response.AgentLlmHttpResponseBodyJsonTextStr) > ZclawModelResponseBufferBytes - 1 {
+		if request.httpAttemptCount < ZclawModelRequestAttemptMaximumCount {
+			return
+		}
+		var failureMarker i32 = turn.conversationEntryStartCount
+		if failureMarker >= 0 && failureMarker < order.entryCount {
+			for failureIndex := failureMarker; failureIndex < order.entryCount; failureIndex++ {
+				state.llmConversationEntryMgn.AgentLlmConversationEntryRelease(order.entryGids[failureIndex])
+			}
+			order.entryCount = failureMarker
+		}
+		agentChatReplyPush(state, AgentChatReplyText{AgentChatReplyTextStr: "Error: Failed to contact LLM API after retries"}, turn.conversationIdentifier)
+		state.llmRequestMgn.AgentLlmRequestRelease(turn.llmRequestGid)
+		turn.llmRequestGid.AgentLlmRequestGidI64 = 0L
+		turn.phaseCode = AgentChatTurnPhaseTurnEnd
+		return
+	}
+	state.llmRequestMgn.AgentLlmRequestRelease(turn.llmRequestGid)
+	turn.llmRequestGid.AgentLlmRequestGidI64 = 0L
+	// ratelimit_record_request of ratelimit.c, after update_time_window on the clock.
+	var recordSeconds i64 = 0L
+	if hostCallLog.Replaying(lines) {
+		var recordClockFields []str = hostCallLog.Take(lines, AgentHostCallKindClock, 2)
+		recordSeconds = string.ParseDecimalI64(recordClockFields[1])
+	} else {
+		recordSeconds = time.UnixMilli() / 1000L
+		var recordOverrideCount i32 = state.clockOverrideMgn.AgentClockOverrideMgnCountRead()
+		if recordOverrideCount > 0 {
+			var recordOverrideIndex i32 = hostCallLog.clockOverrideIndex
+			if recordOverrideIndex >= recordOverrideCount {
+				recordOverrideIndex = recordOverrideCount - 1
+			}
+			var recordOverride *AgentClockOverrideDef = state.clockOverrideMgn.AgentClockOverrideGet(state.clockOverrideMgn.AgentClockOverrideGidCompose(recordOverrideIndex))
+			recordSeconds = recordOverride.unixSeconds
+			hostCallLog.clockOverrideIndex = hostCallLog.clockOverrideIndex + 1
+		}
+		if hostCallLog.mode == AgentHostCallModeRecord {
+			hostCallLog.Append(textState, []str{"clock", i64.str(recordSeconds)})
+		}
+	}
+	recordDayStarted, recordDay, recordYear := agentRateLimitWindowAdvance(&state.rateLimitWindow, recordSeconds)
+	if recordDayStarted {
+		var recordDayStored bool = state.memoryStore.ValueWrite(ZclawMemoryStoreKeyRateLimitDay, AgentMemoryStoreValueText{AgentMemoryStoreValueTextStr: i64.str(recordDay)})
+		var recordYearStored bool = state.memoryStore.ValueWrite(ZclawMemoryStoreKeyRateLimitYear, AgentMemoryStoreValueText{AgentMemoryStoreValueTextStr: i64.str(recordYear)})
+		var recordCountReset bool = state.memoryStore.ValueWrite(ZclawMemoryStoreKeyRateLimitDayCount, AgentMemoryStoreValueText{AgentMemoryStoreValueTextStr: "0"})
+	}
+	state.rateLimitWindow.hourRequestCount = state.rateLimitWindow.hourRequestCount + 1
+	state.rateLimitWindow.dayRequestCount = state.rateLimitWindow.dayRequestCount + 1
+	var recordCountStored bool = state.memoryStore.ValueWrite(ZclawMemoryStoreKeyRateLimitDayCount, AgentMemoryStoreValueText{AgentMemoryStoreValueTextStr: i32.str(state.rateLimitWindow.dayRequestCount)})
+	turn.phaseCode = AgentChatTurnPhaseLlmReplyParse
+}

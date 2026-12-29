@@ -1,0 +1,9 @@
+package main
+
+// The device the host build models: the chip family the system prompt
+// names, the GPIO pins tools_gpio.c allows with no allowlist configured,
+// and the firmware version ota_get_version of the host mock returns.
+var ZclawDeviceTargetName AgentDeviceTargetName = AgentDeviceTargetName{AgentDeviceTargetNameStr: "esp32-family"}
+var ZclawGpioPinMinimumIndex i32 = 2
+var ZclawGpioPinMaximumIndex i32 = 10
+var ZclawDeviceFirmwareVersionText AgentDeviceFirmwareVersionText = AgentDeviceFirmwareVersionText{AgentDeviceFirmwareVersionTextStr: "test-version"}

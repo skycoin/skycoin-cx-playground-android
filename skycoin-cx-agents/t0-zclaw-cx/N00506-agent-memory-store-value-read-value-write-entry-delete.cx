@@ -1,0 +1,75 @@
+package main
+
+import "sys/string"
+
+// ValueRead is memory_get of memory.h, as test/host/mock_memory.c
+// implements it. Each method finds its key in place, so it stays a leaf.
+func (store *AgentMemoryStore) ValueRead(key AgentMemoryStoreKeyName) (value AgentMemoryStoreValueText, found bool) {
+	value.AgentMemoryStoreValueTextStr = ""
+	found = false
+	if string.ByteLength(key.AgentMemoryStoreKeyNameStr) == 0 {
+		return
+	}
+	for slot := 0; slot < store.count; slot++ {
+		if !found && string.EqualityByByteValue(store.keys[slot].AgentMemoryStoreKeyNameStr, key.AgentMemoryStoreKeyNameStr) {
+			value = store.values[slot]
+			found = true
+		}
+	}
+}
+
+// ValueWrite is memory_set of memory.h, as test/host/mock_memory.c
+// implements it: the value is cut to 511 bytes and a new key to 31. A full
+// store drops the value and still reports success, like the mock.
+func (store *AgentMemoryStore) ValueWrite(key AgentMemoryStoreKeyName, value AgentMemoryStoreValueText) (stored bool) { global ZclawMemoryStoreValueMaximumBytes, ZclawMemoryStoreSlotCount, ZclawMemoryStoreKeyMaximumBytes
+	stored = false
+	if string.ByteLength(key.AgentMemoryStoreKeyNameStr) == 0 {
+		return
+	}
+	stored = true
+	var kept AgentMemoryStoreValueText = value
+	if string.ByteLength(kept.AgentMemoryStoreValueTextStr) > ZclawMemoryStoreValueMaximumBytes {
+		kept.AgentMemoryStoreValueTextStr = string.SubstringByByteRange(kept.AgentMemoryStoreValueTextStr, 0, ZclawMemoryStoreValueMaximumBytes)
+	}
+	var index i32 = -1
+	for slot := 0; slot < store.count; slot++ {
+		if index < 0 && string.EqualityByByteValue(store.keys[slot].AgentMemoryStoreKeyNameStr, key.AgentMemoryStoreKeyNameStr) {
+			index = slot
+		}
+	}
+	if index >= 0 {
+		store.values[index] = kept
+		return
+	}
+	if store.count >= ZclawMemoryStoreSlotCount {
+		return
+	}
+	var keptKey AgentMemoryStoreKeyName = key
+	if string.ByteLength(keptKey.AgentMemoryStoreKeyNameStr) > ZclawMemoryStoreKeyMaximumBytes {
+		keptKey.AgentMemoryStoreKeyNameStr = string.SubstringByByteRange(keptKey.AgentMemoryStoreKeyNameStr, 0, ZclawMemoryStoreKeyMaximumBytes)
+	}
+	store.keys[store.count] = keptKey
+	store.values[store.count] = kept
+	store.count = store.count + 1
+}
+
+// EntryDelete is memory_delete of memory.h, as test/host/mock_memory.c
+// implements it. The entries after the key move down one slot.
+func (store *AgentMemoryStore) EntryDelete(key AgentMemoryStoreKeyName) (deleted bool) {
+	deleted = false
+	var index i32 = -1
+	for slot := 0; slot < store.count; slot++ {
+		if index < 0 && string.EqualityByByteValue(store.keys[slot].AgentMemoryStoreKeyNameStr, key.AgentMemoryStoreKeyNameStr) {
+			index = slot
+		}
+	}
+	if index < 0 {
+		return
+	}
+	for slot := index; slot + 1 < store.count; slot++ {
+		store.keys[slot] = store.keys[slot + 1]
+		store.values[slot] = store.values[slot + 1]
+	}
+	store.count = store.count - 1
+	deleted = true
+}

@@ -1,0 +1,38 @@
+package main
+
+import "texts"
+import "dates"
+
+// agentRunStageInit empties every manager of state and sets up the states of
+// the t0-text and t0-date modules, the first thing main does. It gives the
+// rest of the state what agent_test_reset and the static initializers of
+// agent.c and ratelimit.c give. It reads no argument and no file.
+func agentRunStageInit(state *AgentState) {
+	state.portReportLineCount = 0
+	texts.StateInit(&state.textState, "port-report.txt", &state.portReportLineCount)
+	dates.StateInit(&state.dateState, "port-report.txt", &state.portReportLineCount)
+	state.hostCallLogLineMgn.AgentHostCallLogLineMgnInitialize()
+	state.clockOverrideMgn.AgentClockOverrideMgnInitialize()
+	state.chatUserRequestMgn.AgentChatUserRequestMgnInitialize()
+	state.chatTurnMgn.AgentChatTurnMgnInitialize()
+	state.builtinToolDefinitionMgn.AgentBuiltinToolDefinitionMgnInitialize()
+	state.builtinToolCallMgn.AgentBuiltinToolCallMgnInitialize()
+	state.userToolDefinitionMgn.AgentUserToolDefinitionMgnInitialize()
+	state.llmRequestMgn.AgentLlmRequestMgnInitialize()
+	state.llmReplyMgn.AgentLlmReplyMgnInitialize()
+	state.llmConversationEntryMgn.AgentLlmConversationEntryMgnInitialize()
+	state.llmConversationEntryOrder.entryCount = 0
+	state.chatTurnGid.AgentChatTurnGidI64 = 0L
+	state.chatUserRequestsExhausted = false
+	state.memoryStore.count = 0
+	state.rateLimitWindow.hourRequestCount = 0
+	state.rateLimitWindow.dayRequestCount = 0
+	state.rateLimitWindow.windowHourIndex = -1L
+	state.rateLimitWindow.windowDayIndex = -1L
+	state.rateLimitWindow.windowYearIndex = -1L
+	state.persona = AgentPersonaNeutral
+	state.intakePaused = false
+	state.startReplyUptimeMicroseconds = 0L
+	state.nonCommandReplyUptimeMicroseconds = 0L
+	state.nonCommandUserRequest.AgentChatUserRequestTextStr = ""
+}

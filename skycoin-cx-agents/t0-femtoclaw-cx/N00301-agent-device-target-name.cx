@@ -1,0 +1,7 @@
+package main
+
+// AgentDeviceTargetName is the chip the build targets, such as esp32s3,
+// which the system prompt names.
+type AgentDeviceTargetName struct {
+	AgentDeviceTargetNameStr str
+}

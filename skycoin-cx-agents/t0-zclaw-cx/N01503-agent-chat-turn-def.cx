@@ -1,0 +1,22 @@
+package main
+
+// AgentChatTurnDef is the turn that answers one user request, one call of
+// process_message of agent.c. phaseCode is an AgentChatTurnPhase.
+// conversationIdentifier is the chat id its replies go to, that of
+// response_chat_id_for_source. A turn that asks the model notes the
+// history length it started from, which a failed round rolls back to,
+// whether its request is a cron trigger and not a command, and the tool
+// rounds so far in llmHttpCallCount. completed is set when the model gave
+// the final answer.
+type AgentChatTurnDef struct {
+	phaseCode i32
+	userRequestGid AgentChatUserRequestGid
+	conversationIdentifier i64
+	nonCommand bool
+	cronTriggered bool
+	conversationEntryStartCount i32
+	llmRequestGid AgentLlmRequestGid
+	llmReplyGid AgentLlmReplyGid
+	llmHttpCallCount i32
+	completed bool
+}

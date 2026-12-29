@@ -1,0 +1,7 @@
+package main
+
+// TuiAgentName is the name of the agent the TUI chats with, as its first
+// line shows it.
+type TuiAgentName struct {
+	TuiAgentNameStr str
+}

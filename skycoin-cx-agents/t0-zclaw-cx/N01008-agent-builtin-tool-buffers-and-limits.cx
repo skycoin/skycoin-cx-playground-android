@@ -1,0 +1,14 @@
+package main
+
+// The tool settings of config.h, tools_gpio.c and tools_memory.c: the
+// output buffer of a tool, the tool_id and tool_name buffers of a reply,
+// the tool rounds of a turn, the longest delay, and the longest key and
+// value a memory tool takes. CapacityBytes and BufferBytes count the
+// terminating zero, MaximumBytes does not.
+var ZclawBuiltinToolCallOutputBufferBytes i32 = 512
+var ZclawBuiltinToolCallIdentifierCapacityBytes i32 = 64
+var ZclawBuiltinToolIdentifierNameCapacityBytes i32 = 32
+var ZclawAgentBuiltinToolIterationMaximumCount i32 = 5
+var ZclawBuiltinToolDelayMaximumMilliseconds i32 = 60000
+var ZclawMemoryToolKeyMaximumBytes i32 = 15
+var ZclawMemoryToolValueMaximumBytes i32 = 512

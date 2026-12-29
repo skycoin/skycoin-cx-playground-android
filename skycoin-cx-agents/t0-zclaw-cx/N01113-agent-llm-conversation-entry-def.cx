@@ -1,0 +1,14 @@
+package main
+
+// AgentLlmConversationEntryDef is one history entry, a port of
+// conversation_msg_t of json_util.h typed by kindCode, an
+// AgentLlmConversationEntryKind. Every field is cut to its C buffer, and
+// contentTruncated is set when the content was cut, which makes the input
+// of a tool_use entry invalid JSON for cJSON_Parse.
+type AgentLlmConversationEntryDef struct {
+	kindCode i32
+	contentText AgentLlmConversationEntryContentText
+	contentTruncated bool
+	builtinToolCallIdentifier AgentBuiltinToolCallIdentifier
+	builtinToolIdentifierName AgentBuiltinToolIdentifierName
+}

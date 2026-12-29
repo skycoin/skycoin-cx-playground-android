@@ -1,0 +1,20 @@
+package main
+
+// AgentBuiltinToolKind is a tool the port runs, resolved from its name by
+// agentBuiltinToolKindResolve. AgentBuiltinToolKindUnavailable is a
+// built-in tool the port does not implement.
+const (
+	AgentBuiltinToolKindMemorySet = iota
+	AgentBuiltinToolKindMemoryGet
+	AgentBuiltinToolKindMemoryDelete
+	AgentBuiltinToolKindSetPersona
+	AgentBuiltinToolKindGetPersona
+	AgentBuiltinToolKindResetPersona
+	AgentBuiltinToolKindDelay
+	AgentBuiltinToolKindGetVersion
+	AgentBuiltinToolKindGetHealth
+	AgentBuiltinToolKindCreateTool
+	AgentBuiltinToolKindListUserTools
+	AgentBuiltinToolKindDeleteUserTool
+	AgentBuiltinToolKindUnavailable
+)

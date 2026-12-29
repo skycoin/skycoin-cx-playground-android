@@ -1,0 +1,9 @@
+package main
+
+// TuiTerminalEscapeText is an ANSI escape sequence the TUI writes. The
+// terminal library has no cursor, clear or color operations, so the TUI
+// writes these sequences, which a PC terminal and the terminal view of the
+// app both understand.
+type TuiTerminalEscapeText struct {
+	TuiTerminalEscapeTextStr str
+}

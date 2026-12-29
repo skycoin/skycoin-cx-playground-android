@@ -1,0 +1,7 @@
+package main
+
+// tuiPromptPrint writes the prompt before a line is typed, without a new
+// line.
+func tuiPromptPrint(prompt TuiPromptText) { global TuiTerminalEscapeBold, TuiTerminalEscapeColorGreen, TuiTerminalEscapeReset
+	printf("%s%s%s%s ", TuiTerminalEscapeBold.TuiTerminalEscapeTextStr, TuiTerminalEscapeColorGreen.TuiTerminalEscapeTextStr, prompt.TuiPromptTextStr, TuiTerminalEscapeReset.TuiTerminalEscapeTextStr)
+}

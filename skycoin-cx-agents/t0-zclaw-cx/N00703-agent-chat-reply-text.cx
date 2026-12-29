@@ -1,0 +1,7 @@
+package main
+
+// AgentChatReplyText is the text of one reply of the agent: the final
+// answer of a turn, a command reply, a status or an error.
+type AgentChatReplyText struct {
+	AgentChatReplyTextStr str
+}

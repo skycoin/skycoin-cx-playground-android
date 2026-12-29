@@ -1,0 +1,9 @@
+package main
+
+// AgentLlmConversationEntryOrder is the history of agent.c, the entries in
+// the order the request body sends them, at most MAX_HISTORY. A manager
+// reuses slots, so its slot order is not this order.
+type AgentLlmConversationEntryOrder struct {
+	entryGids [24]AgentLlmConversationEntryGid
+	entryCount i32
+}

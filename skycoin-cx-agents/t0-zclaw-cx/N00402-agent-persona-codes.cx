@@ -1,0 +1,12 @@
+package main
+
+// AgentPersonaCode is a persona of agent_prompt.c, which the prompt, the
+// store and the tool outputs name by the word agentPersonaWordFormat gives.
+// AgentPersonaUnknown is a word that names no persona.
+const (
+	AgentPersonaNeutral = iota
+	AgentPersonaFriendly
+	AgentPersonaTechnical
+	AgentPersonaWitty
+	AgentPersonaUnknown
+)

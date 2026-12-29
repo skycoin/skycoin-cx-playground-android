@@ -1,0 +1,23 @@
+package main
+
+import "sys/os"
+import "sys/string"
+
+// tuiProgramExamplesList lists the example programs, the files of the
+// sandbox root whose names end in .cx.txt.
+func tuiProgramExamplesList() { global TuiTerminalEscapeDim
+	listing, listed := os.DirectoryList(".")
+	var entryPaths []str = textLinesSplit(listing)
+	var exampleCount i32 = 0
+	for i := 0; i < len(entryPaths); i++ {
+		var entryPath str = entryPaths[i]
+		var length i32 = string.ByteLength(entryPath)
+		if length > 7 && string.EqualityByByteValue(string.SubstringByByteRange(entryPath, length - 7, length), ".cx.txt") {
+			tuiLinePrint(TuiTerminalEscapeDim, string.Concatenation("  /run ", entryPath))
+			exampleCount = exampleCount + 1
+		}
+	}
+	if exampleCount == 0 {
+		tuiLinePrint(TuiTerminalEscapeDim, "  no example programs here")
+	}
+}

@@ -1,0 +1,7 @@
+package main
+
+// AgentFileSystemPathHostText is a path relative to the working folder of
+// the host, such as tape.txt.
+type AgentFileSystemPathHostText struct {
+	AgentFileSystemPathHostTextStr str
+}

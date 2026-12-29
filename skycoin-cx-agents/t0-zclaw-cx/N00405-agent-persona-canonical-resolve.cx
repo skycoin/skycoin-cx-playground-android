@@ -1,0 +1,29 @@
+package main
+
+import "texts"
+import "sys/string"
+
+// Port of canonicalize_persona_name of tools_persona.c: the first 23 bytes
+// of personaText lower cased with ASCII tolower, then one of the four
+// personas, by the words agentPersonaWordFormat gives, or AgentPersonaUnknown.
+func agentPersonaCanonicalResolve(textState *texts.State, personaText str) (persona i32) {
+	var personaWords []str = []str{"neutral", "friendly", "technical", "witty"}
+	var lowered str = ""
+	var count i32 = string.ByteLength(personaText)
+	if count > 23 {
+		count = 23
+	}
+	for i := 0; i < count; i++ {
+		var code i32 = texts.ByteValueFind(textState, string.SubstringByByteRange(personaText, i, i + 1))
+		if code >= 65 && code <= 90 {
+			code = code + 32
+		}
+		lowered = string.Concatenation(lowered, texts.ByteTextFormat(textState, code))
+	}
+	persona = AgentPersonaUnknown
+	for candidate := 0; candidate < AgentPersonaUnknown; candidate++ {
+		if persona == AgentPersonaUnknown && string.EqualityByByteValue(personaWords[candidate], lowered) {
+			persona = candidate
+		}
+	}
+}

@@ -1,0 +1,7 @@
+package main
+
+// AgentUserToolDescriptionText is the description of a user tool, which
+// the model sees after the built-in tools.
+type AgentUserToolDescriptionText struct {
+	AgentUserToolDescriptionTextStr str
+}

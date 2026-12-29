@@ -1,0 +1,7 @@
+package main
+
+// AgentUserToolActionText is what a user tool made by create_tool does,
+// as the person described it.
+type AgentUserToolActionText struct {
+	AgentUserToolActionTextStr str
+}

@@ -1,0 +1,116 @@
+package main
+
+import "texts"
+import "sys/string"
+
+// agentChatCommandAnswerSystemUpdate answers the request of a turn in phase
+// ChatCommandAnswer the way process_message of agent.c starts: the reply
+// chat id of response_chat_id_for_source, then /resume, /settings, the
+// local admin commands, a paused intake, /help, /stop, /start with its
+// cooldown and a repeated message with its cooldown. Local admin commands
+// on the serial console (/gpio, /diag, /reboot, /wifi, /bootcount,
+// /factory-reset) drive the hardware and are not ported; from Telegram they
+// are refused, as in C. A request none of them answers goes to the model:
+// it becomes the user entry of the history, and the turn notes the history
+// length a failed round rolls back to.
+func agentChatCommandAnswerSystemUpdate(state *AgentState) { global ZclawChatChannelTelegram, ZclawChatChannelSerialConsole, ZclawChatStartCommandCooldownMilliseconds, ZclawChatUserRequestRepeatCooldownMilliseconds, ZclawLlmConversationEntryContentCapacityBytes, agentChatHelpReply
+	if state.chatTurnGid.AgentChatTurnGidI64 == 0L {
+		return
+	}
+	var turn *AgentChatTurnDef = state.chatTurnMgn.AgentChatTurnGet(state.chatTurnGid)
+	if turn.phaseCode != AgentChatTurnPhaseChatCommandAnswer {
+		return
+	}
+	var userRequest *AgentChatUserRequestDef = state.chatUserRequestMgn.AgentChatUserRequestGet(turn.userRequestGid)
+	var content AgentChatUserRequestText = userRequest.content
+	var rest AgentChatUserRequestText = agentChatCommandWhitespaceSkip(content)
+	turn.conversationIdentifier = 0L
+	if string.EqualityByByteValue(userRequest.channel.AgentChatChannelNameStr, ZclawChatChannelTelegram.AgentChatChannelNameStr) {
+		turn.conversationIdentifier = userRequest.conversationIdentifier
+	}
+	var conversationIdentifier i64 = turn.conversationIdentifier
+	turn.nonCommand = !(string.ByteLength(rest.AgentChatUserRequestTextStr) > 0 && string.EqualityByByteValue(string.SubstringByByteRange(rest.AgentChatUserRequestTextStr, 0, 1), "/"))
+	turn.phaseCode = AgentChatTurnPhaseTurnEnd
+	if agentChatCommandMatch(rest, AgentChatCommandResume) {
+		if !state.intakePaused {
+			agentChatReplyPush(state, AgentChatReplyText{AgentChatReplyTextStr: "zclaw is already active."}, conversationIdentifier)
+			return
+		}
+		state.intakePaused = false
+		agentChatReplyPush(state, AgentChatReplyText{AgentChatReplyTextStr: "zclaw resumed. Send /start for command help."}, conversationIdentifier)
+		return
+	}
+	if agentChatCommandMatch(rest, AgentChatCommandSettings) {
+		var intake str = "active"
+		if state.intakePaused {
+			intake = "paused"
+		}
+		var settings str = texts.Join([]str{"zclaw settings:\n- Message intake: ", intake, "\n- Persona: ", agentPersonaWordFormat(state.persona), "\n- Chat commands: /start, /help, /settings, /stop, /resume\n- USB local admin: /gpio, /diag, /reboot, /wifi, /bootcount, /factory-reset\n- /gpio supports reads and writes (e.g. /gpio 9 low)\n- Persona changes: ask in normal chat (handled via tool calls)\n- Device settings are global (e.g., timezone <name>)"})
+		if string.ByteLength(settings) > 383 {
+			settings = string.SubstringByByteRange(settings, 0, 383)
+		}
+		agentChatReplyPush(state, AgentChatReplyText{AgentChatReplyTextStr: settings}, conversationIdentifier)
+		return
+	}
+	// is_local_admin_command of agent.c and local_admin_is_command of local_admin.c.
+	if agentChatCommandMatch(rest, AgentChatCommandGpio) || agentChatCommandMatch(rest, AgentChatCommandDiagnostics) || agentChatCommandMatch(rest, AgentChatCommandReboot) || agentChatCommandMatch(rest, AgentChatCommandWifi) || agentChatCommandMatch(rest, AgentChatCommandBootCount) || agentChatCommandMatch(rest, AgentChatCommandFactoryReset) {
+		if !string.EqualityByByteValue(userRequest.channel.AgentChatChannelNameStr, ZclawChatChannelSerialConsole.AgentChatChannelNameStr) {
+			agentChatReplyPush(state, AgentChatReplyText{AgentChatReplyTextStr: "Error: local admin commands are only available on the USB serial console."}, conversationIdentifier)
+			return
+		}
+		agentExecutionFatalStop(AgentExecutionFatalReasonText{AgentExecutionFatalReasonTextStr: "local admin commands on the serial console are not ported"})
+	}
+	if state.intakePaused {
+		return
+	}
+	if agentChatCommandMatch(rest, AgentChatCommandHelp) {
+		agentChatReplyPush(state, agentChatHelpReply, conversationIdentifier)
+		return
+	}
+	if agentChatCommandMatch(rest, AgentChatCommandStop) {
+		state.intakePaused = true
+		agentChatReplyPush(state, AgentChatReplyText{AgentChatReplyTextStr: "zclaw paused. I will ignore new messages until /resume."}, conversationIdentifier)
+		return
+	}
+	var now i64 = userRequest.arrivalUptimeMicroseconds
+	if agentChatCommandMatch(rest, AgentChatCommandStart) {
+		var sinceStartReplyMilliseconds i64 = 0L
+		if state.startReplyUptimeMicroseconds > 0L && now > state.startReplyUptimeMicroseconds {
+			sinceStartReplyMilliseconds = (now - state.startReplyUptimeMicroseconds) / 1000L
+		}
+		if state.startReplyUptimeMicroseconds > 0L && sinceStartReplyMilliseconds < ZclawChatStartCommandCooldownMilliseconds {
+			return
+		}
+		state.startReplyUptimeMicroseconds = now
+		agentChatReplyPush(state, agentChatHelpReply, conversationIdentifier)
+		return
+	}
+	if turn.nonCommand {
+		var sinceReplyMilliseconds i64 = 0L
+		if state.nonCommandReplyUptimeMicroseconds > 0L && now > state.nonCommandReplyUptimeMicroseconds {
+			sinceReplyMilliseconds = (now - state.nonCommandReplyUptimeMicroseconds) / 1000L
+		}
+		var previous str = state.nonCommandUserRequest.AgentChatUserRequestTextStr
+		if string.ByteLength(previous) > 0 && string.EqualityByByteValue(content.AgentChatUserRequestTextStr, previous) && state.nonCommandReplyUptimeMicroseconds > 0L && sinceReplyMilliseconds < ZclawChatUserRequestRepeatCooldownMilliseconds {
+			return
+		}
+	}
+	turn.conversationEntryStartCount = state.llmConversationEntryOrder.entryCount
+	turn.cronTriggered = string.ByteIndexOfFirstSubstring(rest.AgentChatUserRequestTextStr, "[CRON ") == 0
+	turn.llmHttpCallCount = 0
+	var entryGid AgentLlmConversationEntryGid = state.llmConversationEntryMgn.AgentLlmConversationEntryAllocate()
+	var entry *AgentLlmConversationEntryDef = state.llmConversationEntryMgn.AgentLlmConversationEntryGet(entryGid)
+	entry.kindCode = AgentLlmConversationEntryKindUserRequest
+	entry.contentText.AgentLlmConversationEntryContentTextStr = content.AgentChatUserRequestTextStr
+	entry.contentTruncated = string.ByteLength(content.AgentChatUserRequestTextStr) > ZclawLlmConversationEntryContentCapacityBytes - 1
+	if entry.contentTruncated {
+		entry.contentText.AgentLlmConversationEntryContentTextStr = string.SubstringByByteRange(content.AgentChatUserRequestTextStr, 0, ZclawLlmConversationEntryContentCapacityBytes - 1)
+	}
+	entry.builtinToolCallIdentifier.AgentBuiltinToolCallIdentifierStr = ""
+	entry.builtinToolIdentifierName.AgentBuiltinToolIdentifierNameStr = ""
+	var droppedGid AgentLlmConversationEntryGid = state.llmConversationEntryOrder.Append(entryGid)
+	if droppedGid.AgentLlmConversationEntryGidI64 != 0L {
+		state.llmConversationEntryMgn.AgentLlmConversationEntryRelease(droppedGid)
+	}
+	turn.phaseCode = AgentChatTurnPhaseLlmRequestBuild
+}

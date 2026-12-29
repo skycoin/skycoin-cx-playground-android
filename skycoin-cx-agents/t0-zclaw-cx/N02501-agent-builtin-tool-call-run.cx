@@ -1,0 +1,233 @@
+package main
+
+import "texts"
+import "sys/string"
+
+// agentBuiltinToolCallRunSystemUpdate runs the tool call of a turn in phase
+// BuiltinToolCallRun, the tool step of the round loop of process_message
+// of agent.c: the tool_use goes into the history, tools_execute of tools.c
+// runs the tool into its output buffer, and the output goes into the
+// history as the tool_result. The tools are the ports of tools_memory.c,
+// tools_persona.c, tools_gpio.c and tools_system.c with the host mocks of
+// memory, user tools and diagnostics; the other built-in tools answer that
+// they are not available in the host build. user_tools_find of the host
+// mock finds no user tool, and cron_set is refused during a cron triggered
+// turn. The persona follows set_persona only when its input is a persona
+// word exactly, as agent.c parses it, and reset_persona.
+func agentBuiltinToolCallRunSystemUpdate(state *AgentState) { global ZclawLlmConversationEntryContentCapacityBytes, ZclawBuiltinToolCallOutputBufferBytes, ZclawMemoryToolValueMaximumBytes, ZclawMemoryStoreKeyPersona, ZclawBuiltinToolDelayMaximumMilliseconds, ZclawDeviceFirmwareVersionText, ZclawUserToolMaximumCount, ZclawUserToolIdentifierNameCapacityBytes, ZclawUserToolDescriptionCapacityBytes, ZclawUserToolActionCapacityBytes
+	if state.chatTurnGid.AgentChatTurnGidI64 == 0L {
+		return
+	}
+	var turn *AgentChatTurnDef = state.chatTurnMgn.AgentChatTurnGet(state.chatTurnGid)
+	if turn.phaseCode != AgentChatTurnPhaseBuiltinToolCallRun {
+		return
+	}
+	var textState *texts.State = &state.textState
+	var contentLimit i32 = ZclawLlmConversationEntryContentCapacityBytes - 1
+	var reply *AgentLlmReplyDef = state.llmReplyMgn.AgentLlmReplyGet(turn.llmReplyGid)
+	var call *AgentBuiltinToolCallDef = state.builtinToolCallMgn.AgentBuiltinToolCallGet(reply.builtinToolCallGid)
+	var name str = call.identifierName.AgentBuiltinToolIdentifierNameStr
+	var kind i32 = call.kindCode
+	var inputEcho str = call.inputEchoJsonText.AgentBuiltinToolCallInputEchoJsonTextStr
+	var callEntryGid AgentLlmConversationEntryGid = state.llmConversationEntryMgn.AgentLlmConversationEntryAllocate()
+	var callEntry *AgentLlmConversationEntryDef = state.llmConversationEntryMgn.AgentLlmConversationEntryGet(callEntryGid)
+	callEntry.kindCode = AgentLlmConversationEntryKindBuiltinToolCall
+	callEntry.contentText.AgentLlmConversationEntryContentTextStr = inputEcho
+	callEntry.contentTruncated = string.ByteLength(inputEcho) > contentLimit
+	if callEntry.contentTruncated {
+		callEntry.contentText.AgentLlmConversationEntryContentTextStr = string.SubstringByByteRange(inputEcho, 0, contentLimit)
+	}
+	callEntry.builtinToolCallIdentifier = call.identifier
+	callEntry.builtinToolIdentifierName = call.identifierName
+	var callDroppedGid AgentLlmConversationEntryGid = state.llmConversationEntryOrder.Append(callEntryGid)
+	if callDroppedGid.AgentLlmConversationEntryGidI64 != 0L {
+		state.llmConversationEntryMgn.AgentLlmConversationEntryRelease(callDroppedGid)
+	}
+	var succeeded bool = false
+	var output str = ""
+	var registered bool = call.registered
+	var cronTriggered bool = turn.cronTriggered
+	var memoryValuePresent bool = call.memoryValuePresent
+	if cronTriggered && string.EqualityByByteValue(name, "cron_set") {
+		output = "Error: cron_set is not allowed during scheduled task execution. Execute the scheduled action now instead of creating a new schedule."
+	} else if !registered {
+		output = string.Concatenation("Unknown tool: ", name)
+	} else {
+		var memoryKey AgentMemoryStoreKeyName = call.memoryKey
+		if kind == AgentBuiltinToolKindMemorySet || kind == AgentBuiltinToolKindMemoryGet || kind == AgentBuiltinToolKindMemoryDelete {
+			// The key steps tools_memory.c repeats in each handler after it reads the key.
+			var operation i32 = AgentMemoryStoreOperationDelete
+			if kind == AgentBuiltinToolKindMemorySet {
+				operation = AgentMemoryStoreOperationWrite
+			} else if kind == AgentBuiltinToolKindMemoryGet {
+				operation = AgentMemoryStoreOperationRead
+			}
+			if !call.memoryKeyPresent {
+				output = "Error: 'key' required (string)"
+			} else if kind == AgentBuiltinToolKindMemorySet && !memoryValuePresent {
+				output = "Error: 'value' required (string)"
+			} else {
+				output = agentBuiltinToolMemoryKeyValidate(textState, memoryKey).AgentBuiltinToolCallOutputTextStr
+				if string.ByteLength(output) == 0 && agentMemoryStoreKeySensitive(memoryKey) {
+					output = texts.Join([]str{"Error: cannot ", agentMemoryStoreOperationWordFormat(operation), " system key '", memoryKey.AgentMemoryStoreKeyNameStr, "'"})
+				}
+				if string.ByteLength(output) == 0 && kind == AgentBuiltinToolKindMemorySet {
+					output = agentBuiltinToolInputTextValidate(textState, call.memoryValue.AgentMemoryStoreValueTextStr, ZclawMemoryToolValueMaximumBytes).AgentBuiltinToolCallOutputTextStr
+				}
+				if string.ByteLength(output) == 0 {
+					succeeded = true
+					if kind == AgentBuiltinToolKindMemorySet {
+						var stored bool = state.memoryStore.ValueWrite(memoryKey, call.memoryValue)
+						output = texts.Join([]str{"Saved: ", memoryKey.AgentMemoryStoreKeyNameStr, " = ", call.memoryValue.AgentMemoryStoreValueTextStr})
+					} else if kind == AgentBuiltinToolKindMemoryGet {
+						value, found := state.memoryStore.ValueRead(memoryKey)
+						if found {
+							output = texts.Join([]str{memoryKey.AgentMemoryStoreKeyNameStr, " = ", value.AgentMemoryStoreValueTextStr})
+						} else {
+							output = texts.Join([]str{"Key '", memoryKey.AgentMemoryStoreKeyNameStr, "' not found"})
+						}
+					} else if state.memoryStore.EntryDelete(memoryKey) {
+						output = texts.Join([]str{"Deleted: ", memoryKey.AgentMemoryStoreKeyNameStr})
+					} else {
+						output = texts.Join([]str{"Key not found: ", memoryKey.AgentMemoryStoreKeyNameStr})
+					}
+				}
+			}
+		} else if kind == AgentBuiltinToolKindSetPersona {
+			var personaText str = call.personaWord.AgentPersonaWordTextStr
+			if !call.personaWordPresent {
+				output = "Error: 'persona' required (string)"
+			} else {
+				var persona i32 = agentPersonaCanonicalResolve(textState, personaText)
+				if persona == AgentPersonaUnknown {
+					output = texts.Join([]str{"Error: unknown persona '", personaText, "' (use neutral, friendly, technical, witty)"})
+				} else {
+					var personaWord str = agentPersonaWordFormat(persona)
+					var personaStored bool = state.memoryStore.ValueWrite(ZclawMemoryStoreKeyPersona, AgentMemoryStoreValueText{AgentMemoryStoreValueTextStr: personaWord})
+					output = texts.Join([]str{"Persona set to ", personaWord, "."})
+					succeeded = true
+				}
+			}
+		} else if kind == AgentBuiltinToolKindGetPersona {
+			// load_current_persona: memory_get fills a 24 byte buffer.
+			var current i32 = AgentPersonaNeutral
+			storedPersona, storedFound := state.memoryStore.ValueRead(ZclawMemoryStoreKeyPersona)
+			if storedFound {
+				var storedPersonaCode i32 = agentPersonaCanonicalResolve(textState, storedPersona.AgentMemoryStoreValueTextStr)
+				if storedPersonaCode != AgentPersonaUnknown {
+					current = storedPersonaCode
+				}
+			}
+			output = texts.Join([]str{"Current persona: ", agentPersonaWordFormat(current), ". Available: neutral, friendly, technical, witty."})
+			succeeded = true
+		} else if kind == AgentBuiltinToolKindResetPersona {
+			var resetStored bool = state.memoryStore.ValueWrite(ZclawMemoryStoreKeyPersona, AgentMemoryStoreValueText{AgentMemoryStoreValueTextStr: agentPersonaWordFormat(AgentPersonaNeutral)})
+			output = "Persona reset to neutral."
+			succeeded = true
+		} else if kind == AgentBuiltinToolKindDelay {
+			// vTaskDelay of the host mock only counts the delay, so no time passes.
+			var milliseconds i32 = call.delayMilliseconds
+			if !call.delayMillisecondsPresent {
+				output = "Error: 'milliseconds' required (number)"
+			} else if milliseconds <= 0 {
+				output = "Error: milliseconds must be positive"
+			} else if milliseconds > ZclawBuiltinToolDelayMaximumMilliseconds {
+				output = texts.Join([]str{"Error: max delay is ", i32.str(ZclawBuiltinToolDelayMaximumMilliseconds), " ms (got ", i32.str(milliseconds), ")"})
+			} else {
+				output = texts.Join([]str{"Waited ", i32.str(milliseconds), " ms"})
+				succeeded = true
+			}
+		} else if kind == AgentBuiltinToolKindGetVersion {
+			output = string.Concatenation("zclaw v", ZclawDeviceFirmwareVersionText.AgentDeviceFirmwareVersionTextStr)
+			succeeded = true
+		} else if kind == AgentBuiltinToolKindGetHealth {
+			// A TEST_BUILD reports 0 bytes of heap, and the host mock of cron says the clock is synced in UTC.
+			output = texts.Join([]str{"Health: OK | Heap: 0 free, 0 min | Requests: ", i32.str(state.rateLimitWindow.hourRequestCount), "/hr, ", i32.str(state.rateLimitWindow.dayRequestCount), "/day | Time: synced | TZ: UTC0 (UTC) | Version: ", ZclawDeviceFirmwareVersionText.AgentDeviceFirmwareVersionTextStr})
+			succeeded = true
+		} else if kind == AgentBuiltinToolKindCreateTool {
+			// user_tools_create of the host mock keeps up to MAX_DYNAMIC_TOOLS
+			// tools, cut to their buffers, and does not check for duplicates.
+			var userToolName str = call.userToolIdentifierName.AgentUserToolIdentifierNameStr
+			if !call.userToolIdentifierNamePresent {
+				output = "Error: 'name' required (string, no spaces)"
+			} else if !call.userToolDescriptionPresent {
+				output = "Error: 'description' required (short description)"
+			} else if !call.userToolActionPresent {
+				output = "Error: 'action' required (what to do when called)"
+			} else {
+				var allowed str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
+				for nameIndex := 0; nameIndex < string.ByteLength(userToolName); nameIndex++ {
+					if string.ByteLength(output) == 0 && string.ByteIndexOfFirstSubstring(allowed, string.SubstringByByteRange(userToolName, nameIndex, nameIndex + 1)) < 0 {
+						output = "Error: name must be alphanumeric/underscore, no spaces"
+					}
+				}
+				if string.ByteLength(output) == 0 && state.userToolDefinitionMgn.AgentUserToolDefinitionMgnCountRead() >= ZclawUserToolMaximumCount {
+					output = "Error: failed to create tool (duplicate or limit reached)"
+				}
+				if string.ByteLength(output) == 0 {
+					var userToolGid AgentUserToolDefinitionGid = state.userToolDefinitionMgn.AgentUserToolDefinitionAllocate()
+					var userTool *AgentUserToolDefinitionDef = state.userToolDefinitionMgn.AgentUserToolDefinitionGet(userToolGid)
+					userTool.identifierName = call.userToolIdentifierName
+					if string.ByteLength(userToolName) > ZclawUserToolIdentifierNameCapacityBytes - 1 {
+						userTool.identifierName.AgentUserToolIdentifierNameStr = string.SubstringByByteRange(userToolName, 0, ZclawUserToolIdentifierNameCapacityBytes - 1)
+					}
+					userTool.description = call.userToolDescription
+					if string.ByteLength(userTool.description.AgentUserToolDescriptionTextStr) > ZclawUserToolDescriptionCapacityBytes - 1 {
+						userTool.description.AgentUserToolDescriptionTextStr = string.SubstringByByteRange(userTool.description.AgentUserToolDescriptionTextStr, 0, ZclawUserToolDescriptionCapacityBytes - 1)
+					}
+					userTool.action = call.userToolAction
+					if string.ByteLength(userTool.action.AgentUserToolActionTextStr) > ZclawUserToolActionCapacityBytes - 1 {
+						userTool.action.AgentUserToolActionTextStr = string.SubstringByByteRange(userTool.action.AgentUserToolActionTextStr, 0, ZclawUserToolActionCapacityBytes - 1)
+					}
+					output = texts.Join([]str{"Created tool '", userToolName, "': ", call.userToolDescription.AgentUserToolDescriptionTextStr})
+					succeeded = true
+				}
+			}
+		} else if kind == AgentBuiltinToolKindListUserTools {
+			// user_tools_list of the host mock only counts the tools.
+			output = texts.Join([]str{"Mock: ", i32.str(state.userToolDefinitionMgn.AgentUserToolDefinitionMgnCountRead()), " user tools"})
+			succeeded = true
+		} else if kind == AgentBuiltinToolKindDeleteUserTool {
+			// user_tools_delete of the host mock finds no tool to delete.
+			if !call.userToolIdentifierNamePresent {
+				output = "Error: 'name' required"
+			} else {
+				output = texts.Join([]str{"Tool '", call.userToolIdentifierName.AgentUserToolIdentifierNameStr, "' not found"})
+				succeeded = true
+			}
+		} else {
+			// The host harness of the reference links handlers that print the same text.
+			output = texts.Join([]str{"Error: tool '", name, "' is not available in the host build"})
+		}
+	}
+	if string.ByteLength(output) > ZclawBuiltinToolCallOutputBufferBytes - 1 {
+		output = string.SubstringByByteRange(output, 0, ZclawBuiltinToolCallOutputBufferBytes - 1)
+	}
+	if succeeded && kind == AgentBuiltinToolKindSetPersona {
+		var followed i32 = agentPersonaWordResolve(call.personaWord.AgentPersonaWordTextStr)
+		if followed != AgentPersonaUnknown {
+			state.persona = followed
+		}
+	} else if succeeded && kind == AgentBuiltinToolKindResetPersona {
+		state.persona = AgentPersonaNeutral
+	}
+	var outputEntryGid AgentLlmConversationEntryGid = state.llmConversationEntryMgn.AgentLlmConversationEntryAllocate()
+	var outputEntry *AgentLlmConversationEntryDef = state.llmConversationEntryMgn.AgentLlmConversationEntryGet(outputEntryGid)
+	outputEntry.kindCode = AgentLlmConversationEntryKindBuiltinToolCallOutput
+	outputEntry.contentText.AgentLlmConversationEntryContentTextStr = output
+	outputEntry.contentTruncated = string.ByteLength(output) > contentLimit
+	if outputEntry.contentTruncated {
+		outputEntry.contentText.AgentLlmConversationEntryContentTextStr = string.SubstringByByteRange(output, 0, contentLimit)
+	}
+	outputEntry.builtinToolCallIdentifier = call.identifier
+	outputEntry.builtinToolIdentifierName.AgentBuiltinToolIdentifierNameStr = ""
+	var outputDroppedGid AgentLlmConversationEntryGid = state.llmConversationEntryOrder.Append(outputEntryGid)
+	if outputDroppedGid.AgentLlmConversationEntryGidI64 != 0L {
+		state.llmConversationEntryMgn.AgentLlmConversationEntryRelease(outputDroppedGid)
+	}
+	state.builtinToolCallMgn.AgentBuiltinToolCallRelease(reply.builtinToolCallGid)
+	state.llmReplyMgn.AgentLlmReplyRelease(turn.llmReplyGid)
+	turn.llmReplyGid.AgentLlmReplyGidI64 = 0L
+	turn.llmHttpCallCount = turn.llmHttpCallCount + 1
+	turn.phaseCode = AgentChatTurnPhaseLlmRequestBuild
+}

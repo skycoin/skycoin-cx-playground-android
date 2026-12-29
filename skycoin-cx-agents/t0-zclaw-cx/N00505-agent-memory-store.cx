@@ -1,0 +1,10 @@
+package main
+
+// AgentMemoryStore is the key value store of memory.c as
+// test/host/mock_memory.c keeps it: the first count slots hold a key and
+// its value, in the order they were stored.
+type AgentMemoryStore struct {
+	keys [16]AgentMemoryStoreKeyName
+	values [16]AgentMemoryStoreValueText
+	count i32
+}

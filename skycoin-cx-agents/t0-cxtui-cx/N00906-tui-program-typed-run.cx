@@ -1,0 +1,18 @@
+package main
+
+import "sys/string"
+
+// tuiProgramTypedRun reads the lines of a typed program up to a line
+// holding a single . and runs it.
+func tuiProgramTypedRun() { global TuiTerminalEscapeDim, TuiPromptProgramSourceLine
+	tuiLinePrint(TuiTerminalEscapeDim, "enter the program, then a line with a single . to run it")
+	var source TuiProgramSourceText = TuiProgramSourceText{TuiProgramSourceTextStr: ""}
+	tuiPromptPrint(TuiPromptProgramSourceLine)
+	line, found := tuiTerminalInputLineRead()
+	for found && !string.EqualityByByteValue(line.TuiTerminalInputLineTextStr, ".") {
+		source.TuiProgramSourceTextStr = textJoin([]str{source.TuiProgramSourceTextStr, line.TuiTerminalInputLineTextStr, "\n"})
+		tuiPromptPrint(TuiPromptProgramSourceLine)
+		line, found = tuiTerminalInputLineRead()
+	}
+	tuiProgramSourceRun(TuiProgramPathText{TuiProgramPathTextStr: "typed.cx"}, source)
+}

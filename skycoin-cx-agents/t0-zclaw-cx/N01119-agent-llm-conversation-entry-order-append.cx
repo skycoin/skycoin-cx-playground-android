@@ -1,0 +1,17 @@
+package main
+
+// Append adds gid as the last entry, the order half of history_add of
+// agent.c. A full history drops its oldest entry, whose Gid it returns for
+// the caller to release, else the zero Gid.
+func (order *AgentLlmConversationEntryOrder) Append(gid AgentLlmConversationEntryGid) (dropped AgentLlmConversationEntryGid) { global ZclawAgentHistoryEntryMaximumCount
+	dropped.AgentLlmConversationEntryGidI64 = 0L
+	if order.entryCount >= ZclawAgentHistoryEntryMaximumCount {
+		dropped = order.entryGids[0]
+		for entryIndex := 1; entryIndex < order.entryCount; entryIndex++ {
+			order.entryGids[entryIndex - 1] = order.entryGids[entryIndex]
+		}
+		order.entryCount = order.entryCount - 1
+	}
+	order.entryGids[order.entryCount] = gid
+	order.entryCount = order.entryCount + 1
+}

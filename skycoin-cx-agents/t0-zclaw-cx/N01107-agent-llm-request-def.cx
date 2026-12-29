@@ -1,0 +1,22 @@
+package main
+
+// AgentLlmRequestDef is the typed HTTP-out of one round, what
+// build_anthropic_request of json_util.c prints: the model, the token
+// limit, the system prompt, the first conversationEntryCount entries of the
+// history, the first builtinToolDefinitionCount tools of the registry and
+// the first userToolDefinitionCount user tools. imageEntryIndex is the
+// history entry the ++image-paths images go with, or -1. The HTTP call
+// system encodes it once into bodyJsonText and posts that body on each
+// attempt (skycoin-cx-agents #15).
+type AgentLlmRequestDef struct {
+	modelIdentifierName AgentModelIdentifierName
+	replyTokenLimitCount i32
+	instructionsText AgentModelSystemPromptText
+	conversationEntryCount i32
+	builtinToolDefinitionCount i32
+	userToolDefinitionCount i32
+	imageEntryIndex i32
+	bodyEncoded bool
+	bodyJsonText AgentLlmHttpRequestBodyJsonText
+	httpAttemptCount i32
+}

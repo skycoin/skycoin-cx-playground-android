@@ -1,0 +1,7 @@
+package main
+
+// AgentChatChannelName is the channel a request came from or a reply goes
+// to, such as telegram.
+type AgentChatChannelName struct {
+	AgentChatChannelNameStr str
+}
