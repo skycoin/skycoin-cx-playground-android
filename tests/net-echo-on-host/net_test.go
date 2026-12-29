@@ -44,7 +44,7 @@ func TestIntegrationNetPrograms(t *testing.T) {
 		{"../net-udp-echo/app/main.cx", "no loss\n"},
 	} {
 		var out bytes.Buffer
-		if err := cxrun.Run(source(t, c.app, s.Addr), "main.cx", nil, &out); err != nil {
+		if err := cxrun.RunWith(source(t, c.app, s.Addr), "main.cx", cxrun.Options{Libraries: []string{"clock"}}, nil, &out); err != nil {
 			t.Fatalf("%s: %v\n%s", c.app, err, out.String())
 		}
 		if !strings.Contains(out.String(), c.want) {

@@ -9,7 +9,7 @@ build=$root/build/microagents
 mkdir -p "$build"
 if [ -z "${CX_WASM:-}" ]; then
 	: "${SKYCOIN_CX_DIR:?set SKYCOIN_CX_DIR to a skycoin-cx checkout, or CX_WASM to a cx.wasm}"
-	(cd "$SKYCOIN_CX_DIR" && GOOS=js GOARCH=wasm go build -o "$build/cx.wasm" ./t11-cx-command-cx)
+	(cd "$SKYCOIN_CX_DIR" && GOOS=js GOARCH=wasm go build -o "$build/cx.wasm" ./t8-cx-command-cx)
 	CX_WASM=$build/cx.wasm
 fi
 command -v node > /dev/null || { echo "SKIP cx.wasm: node is not installed"; exit 1; }

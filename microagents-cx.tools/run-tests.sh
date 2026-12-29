@@ -27,10 +27,10 @@ done
 runner=${CX:-}
 if [ -z "$runner" ] || [ -n "${CX_WASM:-}" ]; then
 	if [ -n "${SKYCOIN_CX_DIR:-}" ]; then
-		(cd "$SKYCOIN_CX_DIR" && go build -o "$build/cx" ./t11-cx-command-cx)
+		(cd "$SKYCOIN_CX_DIR" && go build -o "$build/cx" ./t8-cx-command-cx)
 	elif [ ! -x "$build/cx" ] || [ -z "${CX_WASM:-}" ]; then
-		GOBIN="$build" go install "github.com/skycoin/skycoin-cx/t11-cx-command-cx@${SKYCOIN_CX_VERSION:-main}"
-		mv "$build/t11-cx-command-cx" "$build/cx"
+		GOBIN="$build" go install "github.com/skycoin/skycoin-cx/t8-cx-command-cx@${SKYCOIN_CX_VERSION:-main}"
+		mv "$build/t8-cx-command-cx" "$build/cx"
 	fi
 	runner=$build/cx
 fi
@@ -48,6 +48,6 @@ fi
 sh "$root/microagents-cx.tools/codingbench-runs-fetch.sh"
 cd "$root"
 status=0
-"$runner" --enable=file,osproc microagents-cx.tools/run-tests.cx microagents-cx.tools/run-tests-files.cx microagents-cx.tools/run-tests-commands.cx "++cx=$cx" "++cc=${CC:-cc}" "++tests=${TESTS:-}" "$@" 2> "$build/run-tests-stderr.txt" || status=$?
+"$runner" --enable=file,osproc,clock microagents-cx.tools/run-tests.cx microagents-cx.tools/run-tests-files.cx microagents-cx.tools/run-tests-commands.cx "++cx=$cx" "++cc=${CC:-cc}" "++tests=${TESTS:-}" "$@" 2> "$build/run-tests-stderr.txt" || status=$?
 [ "$status" -eq 0 ] || grep -v '^warning' "$build/run-tests-stderr.txt" >&2 || true
 exit "$status"

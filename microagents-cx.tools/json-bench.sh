@@ -4,7 +4,7 @@
 #
 #   CX=cx CX_OPCOUNT=cx-opcount sh json-bench.sh AGENT TEST [PARTS]
 #
-# CX_OPCOUNT is cx built with go build -tags cxopcount ./t11-cx-command-cx,
+# CX_OPCOUNT is cx built with go build -tags cxopcount ./t8-cx-command-cx,
 # which prints the steps the old loop ran. Steps of a part are the steps of
 # a run with ITERATIONS iterations of it less a run with as many empty
 # iterations, divided by ITERATIONS. Wall time is the median of RUNS runs.
@@ -33,7 +33,7 @@ cd "$work"
 
 benchRun() {
 	# $1 binary, $2 part, $3 iterations, $4 setup
-	"$1" --executor="$executor" --enable=file,net,osproc $files "$bench" ++mode=replay ++tape=tape.txt "++bench-part=$2" "++bench-iterations=$3" "++bench-setup=$4" 2>&1 | grep -v '^warning'
+	"$1" --executor="$executor" --enable=file,net,osproc,clock $files "$bench" ++mode=replay ++tape=tape.txt "++bench-part=$2" "++bench-iterations=$3" "++bench-setup=$4" 2>&1 | grep -v '^warning'
 }
 field() {
 	tr '\t' '\n' | sed -n "s/^$1=//p" | head -1

@@ -53,12 +53,13 @@ func PolicyBundled() Policy {
 }
 
 // PolicyFetched is the policy of a program that came over the network. It
-// may draw and use the network through the app package, but not reach
-// files, processes or raw sockets: the os, osproc and net packages are blocked and
-// so are the system libraries.
+// may draw, read the clock, draw random numbers and use the network through
+// the app package, but not reach files, processes or raw sockets: the os,
+// osproc and net packages and the other system libraries are blocked.
 func PolicyFetched() Policy {
 	return Policy{
-		OpcodeSets:     []OpcodeSet{OpcodeSetCore, OpcodeSetApp},
+		OpcodeSets:     []OpcodeSet{OpcodeSetCore, OpcodeSetApp, OpcodeSetLibrary},
+		Libraries:      []string{"clock", "random"},
 		BlockedImports: []string{"os", "osproc", "net"},
 	}
 }
@@ -184,7 +185,7 @@ func (r *Report) walk(prgrm *cxast.CXProgram) {
 			continue
 		}
 		for name := range pkg.Imports {
-			imports[prgrm.CXProgramNameText(name)] = true
+			imports[string(prgrm.CXProgramNameText(name))] = true
 		}
 	}
 	for name := range imports {
@@ -194,11 +195,11 @@ func (r *Report) walk(prgrm *cxast.CXProgram) {
 
 	for i := 0; i < prgrm.CXProgramFunctionSlotCount(); i++ {
 		fn := prgrm.CXProgramFunctionSlotLive(i)
-		if fn == nil || fn.AtomicOPCode != 0 || len(fn.Expressions) == 0 {
+		if fn == nil || fn.Opcode != 0 || len(fn.Expressions) == 0 {
 			continue
 		}
 		r.Functions++
-		fnName := prgrm.CXProgramNameText(fn.Name)
+		fnName := string(prgrm.CXProgramNameText(fn.NameGid))
 		for _, expr := range fn.Expressions {
 			if expr.Type != cxast.CXOperationTypeAtomicOperator {
 				continue
@@ -208,28 +209,28 @@ func (r *Report) walk(prgrm *cxast.CXProgram) {
 				r.IRProblems = append(r.IRProblems, fmt.Sprintf("%s: %v", fnName, err))
 				continue
 			}
-			if op.Operator == cxast.CXFunctionGidNil {
+			if op.Callee == cxast.CXFunctionGidNil {
 				continue
 			}
 			r.Operations++
-			callee := programFunctionLive(prgrm, op.Operator)
+			callee := programFunctionLive(prgrm, op.Callee)
 			if callee == nil {
-				r.IRProblems = append(r.IRProblems, fmt.Sprintf("%s calls missing function %d", fnName, cxast.CXFunctionGidSlot(op.Operator)))
+				r.IRProblems = append(r.IRProblems, fmt.Sprintf("%s calls missing function %d", fnName, cxast.CXFunctionGidSlot(op.Callee)))
 				continue
 			}
-			code := callee.AtomicOPCode
+			code := callee.Opcode
 			switch {
 			case code == 0:
 				r.checkCall(prgrm, fnName, op, callee)
 			case code == constants.OpLibraryCall:
 				r.OpcodeCounts[OpcodeSetLibrary]++
-				row, found := constants.LibraryFunctionLiveByNumber(callee.LibraryNumber, callee.LibraryFunctionNumber)
+				row, found := constants.LibraryFunctionLiveByCode(callee.LibraryCode, callee.LibraryFunctionCode)
 				if !found {
-					r.IRProblems = append(r.IRProblems, fmt.Sprintf("%s calls unknown function %d of library %d", fnName, callee.LibraryFunctionNumber, callee.LibraryNumber))
+					r.IRProblems = append(r.IRProblems, fmt.Sprintf("%s calls unknown function %d of library %d", fnName, callee.LibraryFunctionCode, callee.LibraryCode))
 					continue
 				}
-				calls[[2]string{constants.LibraryNameOf(callee.LibraryNumber), row.Name}]++
-				if callee.LibraryNumber == constants.LibraryNumberNet {
+				calls[[2]string{string(constants.LibraryNameOf(callee.LibraryCode)), string(row.BuiltinName)}]++
+				if callee.LibraryCode == constants.LibraryCodeNet {
 					r.TCP = true
 				}
 			case code < cxrun.AppOpcodeBase && constants.OpcodeLibraryOf(code) != 0:
@@ -237,9 +238,9 @@ func (r *Report) walk(prgrm *cxast.CXProgram) {
 				// skycoin-cx 2611250004 (decision D119).
 				library := constants.OpcodeLibraryOf(code)
 				r.OpcodeCounts[OpcodeSetLibrary]++
-				name := constants.OpcodeNameOf(code)
-				calls[[2]string{constants.LibraryNameOf(library), name}]++
-				if library == constants.LibraryNumberNet {
+				name := string(constants.OpcodeNameOf(code))
+				calls[[2]string{string(constants.LibraryNameOf(library)), name}]++
+				if library == constants.LibraryCodeNet {
 					r.TCP = r.TCP || strings.Contains(name, "TCP")
 					r.UDP = r.UDP || strings.Contains(name, "UDP")
 				}
@@ -254,7 +255,7 @@ func (r *Report) walk(prgrm *cxast.CXProgram) {
 					r.networkDial(prgrm, op)
 				}
 			default:
-				if _, found := constants.OpcodeLifecycleLiveByNumber(code); !found {
+				if _, found := constants.OpcodeLifecycleLiveByCode(code); !found {
 					r.IRProblems = append(r.IRProblems, fmt.Sprintf("%s uses unknown opcode %d", fnName, code))
 					continue
 				}
@@ -286,7 +287,7 @@ func (r *Report) checkCall(prgrm *cxast.CXProgram, fnName string, op *cxast.CXAt
 		return
 	}
 	if got, want := len(op.Inputs.Fields), len(callee.Inputs.Fields); got != want {
-		r.IRProblems = append(r.IRProblems, fmt.Sprintf("%s calls %s with %d arguments, it takes %d", fnName, prgrm.CXProgramNameText(callee.Name), got, want))
+		r.IRProblems = append(r.IRProblems, fmt.Sprintf("%s calls %s with %d arguments, it takes %d", fnName, string(prgrm.CXProgramNameText(callee.NameGid)), got, want))
 	}
 }
 
@@ -312,10 +313,10 @@ func (r *Report) networkDial(prgrm *cxast.CXProgram, op *cxast.CXAtomicOperator)
 // has no name and sits in the data segment.
 func stringConstant(prgrm *cxast.CXProgram, index cxast.CXTypeSignatureIndex) (value string, constant bool) {
 	ts := prgrm.CXTypeSignatureFromArrayGet(index)
-	if ts == nil || prgrm.CXProgramNameText(ts.Name) != "" {
+	if ts == nil || string(prgrm.CXProgramNameText(ts.NameGid)) != "" {
 		return "", false
 	}
-	start, end := prgrm.Data.StartsAt, prgrm.Data.StartsAt+prgrm.Data.Size
+	start, end := prgrm.Data.StartsAt, prgrm.Data.StartsAt+prgrm.Data.SizeBytes
 	if ts.Offset < start || ts.Offset >= end || int(ts.Offset) >= len(prgrm.Memory) {
 		return "", false
 	}
@@ -324,7 +325,7 @@ func stringConstant(prgrm *cxast.CXProgram, index cxast.CXTypeSignatureIndex) (v
 			value, constant = "", false
 		}
 	}()
-	return types.StrRead(prgrm.Memory, ts.Offset), true
+	return string(types.StrRead(prgrm.Memory, ts.Offset)), true
 }
 
 // judge fills Violations from what walk found and the policy.

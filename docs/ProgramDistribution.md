@@ -621,7 +621,7 @@ The check reads the program without running it:
 - Imports are listed. An import on a blocked list (for example `os` or
   `process` for a program that came from the network) fails the check.
 - Each opcode is looked up in an opcode set: the core set, the app set
-  (opcodes from 4096), and the system library set. An opcode outside the
+  (opcodes from 65536), and the system library set. An opcode outside the
   sets allowed for the program fails the check.
 - Minor IR checks run: every opcode number is known, every function call
   names a function that exists, and argument counts match.

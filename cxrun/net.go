@@ -1,7 +1,8 @@
 package cxrun
 
 import (
-	netbatch "github.com/skycoin/skycoin-cx/t1-cx-library-networkbatch"
+	"github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-core-hostpath"
+	netbatch "github.com/skycoin/skycoin-cx/t1-cx-core-networkbatch"
 	cxast "github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )
 
@@ -45,21 +46,21 @@ const errReplayEnded = "net replay record ended"
 
 // appUpdate makes one net update and sorts its entries into the queues of
 // the app connections. It reports false when a replay has no more updates.
-func appUpdate(waitMilliseconds int32) bool {
-	count := netbatch.NetUpdate(waitMilliseconds)
+func appUpdate(net *netbatch.NetState, waitMilliseconds int32) bool {
+	count := net.NetUpdate(waitMilliseconds)
 	if count < 0 {
 		return false
 	}
 	for range count {
-		handle, trigger, message, detail := netbatch.NetReadyNext()
+		handle, trigger, message, detail := net.NetReadyNext()
 		c := appConns[handle]
 		if c == nil {
 			continue
 		}
 		e := appEntry{trigger: trigger, detail: detail}
-		if trigger == netbatch.NetTriggerData {
+		if trigger == netbatch.NetTriggerReceived {
 			e.payload = make([]byte, detail)
-			netbatch.NetRead(handle, message, e.payload, 0)
+			net.NetRead(handle, message, e.payload, 0)
 		}
 		c.entries = append(c.entries, e)
 	}
@@ -99,20 +100,20 @@ func errorText(e appEntry) string {
 }
 
 func opNetDial(p *cxast.CXProgram, in []cxast.CXValue, out []cxast.CXValue) {
-	network, addr := in[0].StrGet(p), in[1].StrGet(p)
-	id, err := netDial(network, addr)
+	network, addr := string(in[0].StrGet(p)), string(in[1].StrGet(p))
+	id, err := netDial(p.ProgramNet, network, addr)
 	out[0].I32Set(p, id)
-	out[1].StrSet(p, err)
+	out[1].StrBytesSet(p, []byte(err))
 }
 
 // netDial opens the socket and makes updates until it is connected or failed.
-func netDial(network, addr string) (int32, string) {
+func netDial(net *netbatch.NetState, network, addr string) (int32, string) {
 	var handle int32
 	switch network {
 	case "tcp":
-		handle = netbatch.NetTCPDial([]byte(addr))
+		handle = net.NetTCPDial([]byte(addr))
 	case "udp":
-		handle = netbatch.NetUDPDial([]byte(addr))
+		handle = net.NetUDPDial([]byte(addr))
 	default:
 		return -1, "network must be tcp or udp"
 	}
@@ -126,23 +127,23 @@ func netDial(network, addr string) (int32, string) {
 			return handle, ""
 		}
 		if e, ok := c.take(netbatch.NetTriggerError); ok {
-			netClose(handle)
+			netClose(net, handle)
 			return -1, errorText(e)
 		}
-		if !appUpdate(1000) {
-			netClose(handle)
+		if !appUpdate(net, 1000) {
+			netClose(net, handle)
 			return -1, errReplayEnded
 		}
 	}
 }
 
 func opNetSend(p *cxast.CXProgram, in []cxast.CXValue, out []cxast.CXValue) {
-	out[0].StrSet(p, netSend(in[0].I32Get(p), []byte(in[1].StrGet(p))))
+	out[0].StrBytesSet(p, []byte(netSend(p.ProgramNet, in[0].I32Get(p), []byte(in[1].StrGet(p)))))
 }
 
 // netSend queues data, making updates while the send buffer of an update is
 // full. A UDP datagram is queued whole or not at all.
-func netSend(handle int32, data []byte) string {
+func netSend(net *netbatch.NetState, handle int32, data []byte) string {
 	c := appConns[handle]
 	if c == nil {
 		return "no such connection"
@@ -154,13 +155,13 @@ func netSend(handle int32, data []byte) string {
 		if e, ok := c.take(netbatch.NetTriggerError, netbatch.NetTriggerClosed); ok {
 			return errorText(e)
 		}
-		queued := netbatch.NetWrite(handle, data)
+		queued := net.NetWrite(handle, data)
 		if c.udp && queued == 0 && tries > 0 {
 			// The update before emptied the send buffer, so it never fits.
 			return "datagram too long"
 		}
 		data = data[queued:]
-		if len(data) > 0 && !appUpdate(0) {
+		if len(data) > 0 && !appUpdate(net, 0) {
 			return errReplayEnded
 		}
 	}
@@ -168,14 +169,14 @@ func netSend(handle int32, data []byte) string {
 }
 
 func opNetRecv(p *cxast.CXProgram, in []cxast.CXValue, out []cxast.CXValue) {
-	data, err := netRecv(in[0].I32Get(p), in[1].I32Get(p))
-	out[0].StrSet(p, string(data))
-	out[1].StrSet(p, err)
+	data, err := netRecv(p.ProgramNet, in[0].I32Get(p), in[1].I32Get(p))
+	out[0].StrBytesSet(p, data)
+	out[1].StrBytesSet(p, []byte(err))
 }
 
 // netRecv returns the next payload of handle. The timeout is a timeout of
 // the net runtime, so it is an entry of a batch and replays as one.
-func netRecv(handle int32, timeoutMilliseconds int32) ([]byte, string) {
+func netRecv(net *netbatch.NetState, handle int32, timeoutMilliseconds int32) ([]byte, string) {
 	c := appConns[handle]
 	if c == nil {
 		return nil, "no such connection"
@@ -188,11 +189,11 @@ func netRecv(handle int32, timeoutMilliseconds int32) ([]byte, string) {
 	}
 	waits := timeoutMilliseconds > 0
 	if waits {
-		netbatch.NetTimeoutSet(handle, timeoutMilliseconds)
-		defer netbatch.NetTimeoutSet(handle, 0)
+		net.NetTimeoutSet(handle, timeoutMilliseconds)
+		defer net.NetTimeoutSet(handle, 0)
 	}
 	for updated := false; ; updated = true {
-		if e, ok := c.take(netbatch.NetTriggerData, netbatch.NetTriggerClosed, netbatch.NetTriggerError, netbatch.NetTriggerTimeout); ok {
+		if e, ok := c.take(netbatch.NetTriggerReceived, netbatch.NetTriggerClosed, netbatch.NetTriggerError, netbatch.NetTriggerTimeout); ok {
 			return e.payload, errorText(e)
 		}
 		if c.ended != "" {
@@ -206,43 +207,39 @@ func netRecv(handle int32, timeoutMilliseconds int32) ([]byte, string) {
 		if waits {
 			wait = timeoutMilliseconds
 		}
-		if !appUpdate(wait) {
+		if !appUpdate(net, wait) {
 			return nil, errReplayEnded
 		}
 	}
 }
 
 func opNetClose(p *cxast.CXProgram, in []cxast.CXValue, _ []cxast.CXValue) {
-	netClose(in[0].I32Get(p))
+	netClose(p.ProgramNet, in[0].I32Get(p))
 }
 
-func netClose(handle int32) {
+func netClose(net *netbatch.NetState, handle int32) {
 	if appConns[handle] == nil {
 		return
 	}
 	delete(appConns, handle)
-	netbatch.NetClose(handle)
+	net.NetClose(handle)
 }
 
-// netRunStart starts the net runtime for a run, live or recording or
-// replaying as opts say.
-func netRunStart(opts Options) error {
-	clear(appConns)
-	mode, path := netbatch.NetModeLive, ""
+// netSource says where the net entries of a run come from: the sockets, with
+// or without a record, or a record.
+func netSource(opts Options) (source netbatch.NetSource, err error) {
+	path := ""
 	switch {
 	case opts.NetRecord != "" && opts.NetReplay != "":
-		return errNetRecordAndReplay
+		return source, errNetRecordAndReplay
 	case opts.NetRecord != "":
-		mode, path = netbatch.NetModeRecord, opts.NetRecord
+		source.NetSourceMode, path = netbatch.NetModeRecord, opts.NetRecord
 	case opts.NetReplay != "":
-		mode, path = netbatch.NetModeReplay, opts.NetReplay
+		source.NetSourceMode, path = netbatch.NetModeReplay, opts.NetReplay
+	default:
+		source.NetSourceMode = netbatch.NetModeLive
+		return source, nil
 	}
-	return netbatch.NetRunStart(mode, path)
-}
-
-// netRunStop closes the sockets the program left open and finishes a
-// recording.
-func netRunStop() {
-	clear(appConns)
-	netbatch.NetRunStop()
+	source.NetSourceRecordFile, err = hostpath.NetReplayRecordFileNew(path)
+	return source, err
 }

@@ -241,7 +241,7 @@ SKYCOIN_CX_DIR=~/go/src/github.com/skycoin/skycoin-cx bin/test-cx-interpreted.sh
 which runs `microagents-cx.tools/run-tests.sh`.
 
 `CX=/path/to/cx` uses a built cx, and with neither variable the script runs
-`go install github.com/skycoin/skycoin-cx/t11-cx-command-cx@main`. The C
+`go install github.com/skycoin/skycoin-cx/t8-cx-command-cx@main`. The C
 harnesses need a C compiler and libcjson. `TESTS=zclaw/pair-` runs the
 tests whose name starts with it.
 
@@ -249,7 +249,7 @@ tests whose name starts with it.
 then runs the test runner, a CX program in three files:
 
 ```
-cx --enable=file,osproc microagents-cx.tools/run-tests.cx microagents-cx.tools/run-tests-files.cx microagents-cx.tools/run-tests-commands.cx
+cx --enable=file,osproc,clock microagents-cx.tools/run-tests.cx microagents-cx.tools/run-tests-files.cx microagents-cx.tools/run-tests-commands.cx
 ```
 
 It runs from the repository root, since cx confines file access to the
@@ -378,7 +378,7 @@ pair test makes of each tool, and a few chains. The inputs of each test are
 generated from it. After a change to the table,
 
 ```
-build/microagents/cx --enable=file,osproc microagents-cx.tools/run-tests.cx ++cx=/abs/path/to/cx ++record=NAME
+build/microagents/cx --enable=file,osproc,clock microagents-cx.tools/run-tests.cx ++cx=/abs/path/to/cx ++record=NAME
 ```
 
 runs `testgen -agent NAME`, which writes the tests whose inputs changed and
@@ -583,7 +583,7 @@ agent: one command with the task, which works until the agent ends its
 turn, prints its final report and exits. The CX ports take `++p=TASK`:
 
 ```
-cx --enable=file,net,osproc femtoclaw-cx ++p="Fix the typo in /spiffs/greet.cx" ++backend=URL
+cx --enable=file,net,osproc,clock femtoclaw-cx ++p="Fix the typo in /spiffs/greet.cx" ++backend=URL
 ```
 
 TASK is the only inbound message (channel telegram, chat 1, as the
@@ -1038,7 +1038,7 @@ in microseconds. Non-network time is encode, decode and other together.
 ## Recording
 
 ```
-build/microagents/cx --enable=file,osproc microagents-cx.tools/run-tests.cx ++cx=/abs/path/to/cx ++record=femtoclaw/before-after
+build/microagents/cx --enable=file,osproc,clock microagents-cx.tools/run-tests.cx ++cx=/abs/path/to/cx ++record=femtoclaw/before-after
 ```
 
 This runs the port in record mode on `TEST.inbound.txt` and the spiffs

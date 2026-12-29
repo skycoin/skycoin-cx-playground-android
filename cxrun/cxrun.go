@@ -7,22 +7,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	packages "github.com/skycoin/skycoin-cx/t0-cx-core-syspackages"
+	"github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-core-hostpath"
+	"github.com/skycoin/skycoin-cx/t0-cx-library-driver/t2-cx-host-sandboxfiles"
 	constants "github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
-	"github.com/skycoin/skycoin-cx/t1-cx-runtime-sandbox"
-	"github.com/skycoin/skycoin-cx/t2-cx-core-environment"
 	cxast "github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 	actions "github.com/skycoin/skycoin-cx/t4-cx-compiler-astbuild"
-	cxnet "github.com/skycoin/skycoin-cx/t4-cx-library-netopcodes"
-	cxos "github.com/skycoin/skycoin-cx/t5-cx-library-fileopcodes"
-	cxinit "github.com/skycoin/skycoin-cx/t7-cx-runtime-libraries"
-	cxparsing "github.com/skycoin/skycoin-cx/t9-cx-compiler-parsing"
+	cxparsing "github.com/skycoin/skycoin-cx/t6-cx-compiler-parsing"
+	"github.com/skycoin/skycoin-cx/t7-cx-command-embedding"
 )
 
 // Event kinds seen by CX through app.PollEvent.
@@ -91,31 +87,10 @@ var (
 )
 
 func init() {
-	packages.DefaultPackages = append(packages.DefaultPackages, "app")
-	actions.ConstantsInit()
-	cxos.ConstantsInit(actions.ConstI32Add)
-	cxnet.ConstantsInit(actions.ConstI32Add)
-	resetCompiler()
-}
-
-// resetCompiler starts from a new program with every native registered again,
-// the way skycoin-cx's own tests run many programs in one process. The last
-// program leaves its memory to the next, so a load does not allocate the heap
-// cap again.
-func resetCompiler() {
-	cxast.ProgramMemoryRelease(actions.AST)
-	// The natives get the current file as their declaration site, and the
-	// last file of the previous program is not a file of this one.
-	actions.CurrentFile, actions.LineNo = cxast.SourceFileGidNil, 0
-	actions.AST = cxinit.ProgramMake()
-	cxinit.PackagesRegister(actions.AST)
-	register(actions.AST)
-	cxast.NativeFunctionHost = hostNativeFunction
-	exit, _ := cxast.NativeNames.NativeNameIndexText("os.Exit")
-	cxast.OpcodeDispatch = hostDispatch(cxast.OpcodeDispatch, exit.NativeNameEntryCode)
-	environment.FoundCompileErrors = false
-	actions.LineNo = 0
-	actions.TemporaryVariableCounter = 0
+	embedding.LibrariesPrepare()
+	if err := appRegister(); err != nil {
+		panic(err)
+	}
 }
 
 // ErrCompile is returned when the sources do not compile. The compiler's
@@ -182,21 +157,63 @@ func RunOn(files map[string][]byte, entry string, executor Executor, h Host, out
 }
 
 func runOn(files map[string][]byte, entry string, executor Executor, opts Options, h Host, out io.Writer) (elapsed time.Duration, err error) {
-	err = compileWith(files, entry, opts, h, out, func() error {
-		if err := netRunStart(opts); err != nil {
-			return err
-		}
-		elapsed, err = runCompiledOn(executor, opts.Args)
+	err = compileWith(files, entry, opts, h, out, func(prgrm *cxast.CXProgram) error {
+		elapsed, err = runCompiledOn(prgrm, executor, opts.Args)
 		return err
 	})
 	return elapsed, err
 }
 
-// compileWith compiles the .cx files in files, entry first, into actions.AST
-// with output going to out, and then calls then.
-func compileWith(files map[string][]byte, entry string, opts Options, h Host, out io.Writer, then func() error) (err error) {
+// runStart takes the turn of a run and sets what the app package reads. The
+// returned function gives both back.
+func runStart(opts Options, h Host) (end func()) {
 	runMu.Lock()
-	defer runMu.Unlock()
+	host, cmds, programFile, programSigner, modelRequest = h, cmds[:0], opts.ProgramFile, opts.ProgramSigner, opts.ModelRequest
+	clear(appConns)
+	return func() {
+		host, programFile, programSigner, modelRequest = nil, nil, nil, nil
+		clear(appConns)
+		runMu.Unlock()
+	}
+}
+
+// optionsApply gives prgrm the writers, input, libraries, net source and file
+// system of a run. The returned function closes the file system.
+func optionsApply(prgrm *cxast.CXProgram, opts Options, out io.Writer) (fileSystemClose func(), err error) {
+	prgrm.ProgramStdoutWriter, prgrm.ProgramStderrWriter = out, opts.Stderr
+	if opts.Stderr == nil {
+		prgrm.ProgramStderrWriter = out
+	}
+	stdin := opts.Stdin
+	if stdin == nil {
+		stdin = strings.NewReader("")
+	}
+	prgrm.ProgramStdinInit(stdin)
+	if prgrm.ProgramLibrariesEnabled, err = librariesEnabled(opts.Libraries); err != nil {
+		return nil, err
+	}
+	if prgrm.CxRunState.CxRunStateNetSource, err = netSource(opts); err != nil {
+		return nil, err
+	}
+	if opts.Dir == "" {
+		return func() {}, nil
+	}
+	root, err := hostpath.SandboxRootNew(opts.Dir)
+	if err != nil {
+		return nil, err
+	}
+	fileSystem, fileError := sandboxfiles.FileSystemOsOpen(root)
+	if fileError != nil {
+		return nil, errors.New(string(fileError.FileErrorText))
+	}
+	prgrm.ProgramFileSystem = fileSystem
+	return func() { sandboxfiles.FileSystemClose(fileSystem) }, nil
+}
+
+// compileWith compiles the .cx files in files, entry first, with output going
+// to out, and then calls then with the program.
+func compileWith(files map[string][]byte, entry string, opts Options, h Host, out io.Writer, then func(*cxast.CXProgram) error) (err error) {
+	defer runStart(opts, h)()
 
 	names := make([]string, 0, len(files))
 	for n := range files {
@@ -212,88 +229,35 @@ func compileWith(files map[string][]byte, entry string, opts Options, h Host, ou
 		return errors.New("no .cx files")
 	}
 	srcs := make([]string, len(names))
+	paths := make([]cxast.CXSourceFilePathText, len(names))
 	for i, n := range names {
-		srcs[i] = string(files[n])
+		srcs[i], paths[i] = string(files[n]), cxast.CXSourceFilePathText(n)
 	}
 
-	restore, err := captureOutput(out, opts.Stderr)
-	if err != nil {
-		return err
-	}
-	defer restore()
-
-	host, cmds, programFile, programSigner, modelRequest = h, cmds[:0], opts.ProgramFile, opts.ProgramSigner, opts.ModelRequest
-	defer func() { host, programFile, programSigner, modelRequest = nil, nil, nil, nil; netRunStop() }()
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("cx panic: %v", r)
 		}
 	}()
 
-	resetCompiler()
-	stdin := opts.Stdin
-	if stdin == nil {
-		stdin = strings.NewReader("")
+	// The last program leaves its memory to the next, so a load does not
+	// allocate the heap cap again.
+	cxast.ProgramMemoryRelease(actions.AST)
+	prgrm := embedding.ProgramNew()
+	fileSystemClose, err := optionsApply(prgrm, opts, out)
+	if err != nil {
+		return err
 	}
-	actions.AST.ProgramStdinInit(stdin)
-	if opts.Dir != "" {
-		fileSystem, fileError := sandbox.FileSystemOsOpen(opts.Dir)
-		if fileError != nil {
-			return errors.New(fileError.FileErrorMessage)
-		}
-		defer sandbox.FileSystemClose(fileSystem)
-		actions.AST.ProgramFileSystem = fileSystem
-	}
-	if err := cxparsing.SourceStringsParse(srcs, names); err != nil {
+	defer fileSystemClose()
+	embedding.CompilerStateReset(prgrm)
+	if err := cxparsing.SourceStringsParse(srcs, paths); err != nil {
 		return ErrCompile
 	}
-	if _, err := actions.AST.FunctionGet(actions.AST.CXProgramNameIntern(constants.MainFunction), actions.AST.CxIrState.CxIrStateNameMain); err != nil {
+	if _, err := prgrm.FunctionGet(prgrm.CXProgramNameIntern(constants.MainFunction), prgrm.CxIrState.CxIrStateNameMain); err != nil {
 		return errors.New("no main function in package main")
 	}
-	if err := cxparsing.SysInitFunctionAdd(actions.AST); err != nil {
+	if err := cxparsing.SysInitFunctionAdd(prgrm); err != nil {
 		return err
 	}
-	if actions.AST.ProgramLibrariesEnabled, err = librariesEnabled(opts.Libraries); err != nil {
-		return err
-	}
-	return then()
-}
-
-// captureOutput sends os.Stdout to out, and os.Stderr to stderr or to out
-// when stderr is nil, until restore is called. CX prints with fmt.Println
-// and compile errors and warnings go to os.Stderr.
-func captureOutput(out, stderr io.Writer) (restore func(), err error) {
-	oldOut, oldErr := os.Stdout, os.Stderr
-	var closers []func()
-	pipe := func(dst io.Writer) (*os.File, error) {
-		r, w, err := os.Pipe()
-		if err != nil {
-			return nil, err
-		}
-		done := make(chan struct{})
-		go func() {
-			io.Copy(dst, r)
-			close(done)
-		}()
-		closers = append(closers, func() { w.Close(); <-done; r.Close() })
-		return w, nil
-	}
-	w, err := pipe(out)
-	if err != nil {
-		return nil, err
-	}
-	wErr := w
-	if stderr != nil {
-		if wErr, err = pipe(stderr); err != nil {
-			closers[0]()
-			return nil, err
-		}
-	}
-	os.Stdout, os.Stderr = w, wErr
-	return func() {
-		os.Stdout, os.Stderr = oldOut, oldErr
-		for _, c := range closers {
-			c()
-		}
-	}, nil
+	return then(prgrm)
 }

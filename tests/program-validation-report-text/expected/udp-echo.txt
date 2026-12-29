@@ -2,10 +2,10 @@ form source, 1 functions, 55 operations
 file system no
 networking yes, udp yes, tcp no
 osproc no
-library calls none
+library calls clock time.UnixMilli
 imports app string time
 blocked imports none
-opcode sets core 51, app 4
+opcode sets core 49, app 4, library 2
 ir checks ok
 sandbox violations none
 verdict run

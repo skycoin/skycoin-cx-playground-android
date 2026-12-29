@@ -14,7 +14,7 @@ for agent in femtoclaw mimiclaw zclaw; do
 	rm -rf "$run"; mkdir -p "$run"
 	cp "$root/$agent-cx.test/replay-determinism.tape.txt" "$run/tape.txt"
 	expected=$root/$agent-cx.test/replay-determinism.expected-output.txt
-	(cd "$run" && "$cx" build --target llvm --enable=file,net,osproc "$root/$agent-cx" -o "$run/$agent" > build.txt 2>&1)
+	(cd "$run" && "$cx" build --target llvm --enable=file,net,osproc,clock "$root/$agent-cx" -o "$run/$agent" > build.txt 2>&1)
 	if [ $? -ne 0 ]; then
 		echo "SKIP $agent/llvm: $(firstError "$run/build.txt")"
 		continue
@@ -32,7 +32,7 @@ for agent in femtoclaw mimiclaw zclaw; do
 	awk -F'\t' '$1 == "inbound" { print $NF }' "$run/tape.txt" > "$run/typed.txt"
 	echo "/run squares.cx.txt" >> "$run/typed.txt"
 	expected=$root/cxtui-cx.test/$agent-replay.expected-output.txt
-	(cd "$run" && "$cx" build --target llvm --enable=file,net,osproc,compiler,cxir . -o "$run/cxtui" > build.txt 2>&1)
+	(cd "$run" && "$cx" build --target llvm --enable=file,net,osproc,clock,compiler,cxir . -o "$run/cxtui" > build.txt 2>&1)
 	if [ $? -ne 0 ]; then
 		echo "SKIP cxtui/$agent/llvm: $(firstError "$run/build.txt")"
 		continue
